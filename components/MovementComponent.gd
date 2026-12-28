@@ -1,0 +1,279 @@
+extends Node
+class_name MovementComponent
+
+signal jumped(is_double: bool)
+signal bhopped(speed: float)
+signal wall_jumped(normal: Vector2, is_boosted: bool)
+signal dashed(dir: Vector2)
+signal dash_jumped(dir: Vector2)
+signal landed(impact_speed: float)
+
+# ===== 核心移动参数（全部外置给 @export 与 F1 开发者面板） =====
+@export var max_run_speed: float = 235.0
+@export var ground_accel: float = 2400.0
+@export var ground_turn_accel: float = 4200.0
+@export var ground_friction: float = 2100.0
+@export var air_accel: float = 1550.0
+@export var air_turn_accel: float = 2400.0
+@export var air_drag_over_max: float = 110.0
+
+# ===== 跳跃与非对称重力（拒绝发飘） =====
+@export var gravity: float = 1150.0
+@export var fall_gravity_mult: float = 1.55
+@export var jump_cut_mult: float = 2.4
+@export var apex_threshold: float = 45.0
+@export var apex_gravity_mult: float = 0.55
+@export var max_fall_speed: float = 560.0
+@export var jump_velocity: float = -365.0
+@export var double_jump_velocity: float = -330.0
+
+# ===== 贴墙与蹬墙跳 =====
+@export var wall_slide_speed: float = 75.0
+@export var wall_jump_x: float = 310.0
+@export var wall_jump_y: float = -360.0
+@export var wall_coyote_time: float = 0.13
+@export var wall_jump_lock_time: float = 0.09
+
+# ===== 冲刺、冲刺跳与 B-Hop =====
+@export var dash_speed: float = 560.0
+@export var dash_duration: float = 0.125
+@export var dash_end_speed: float = 290.0
+@export var dash_cooldown: float = 0.34
+@export var dash_jump_keep_ratio: float = 0.86
+@export var dash_jump_grace_time: float = 0.09
+@export var bhop_window: float = 0.11
+
+# ===== 输入容错 =====
+@export var coyote_time: float = 0.11
+@export var jump_buffer_time: float = 0.12
+@export var dash_buffer_time: float = 0.10
+
+var body: CharacterBody2D = null
+var facing: float = 1.0
+var is_locked: bool = false
+
+var _coyote_timer: float = 0.0
+var _jump_buffer_timer: float = 0.0
+var _dash_buffer_timer: float = 0.0
+var _can_double_jump: bool = true
+var _can_air_dash: bool = true
+var _was_on_floor: bool = false
+var _last_y_vel: float = 0.0
+var _pre_land_vx: float = 0.0
+var _bhop_timer: float = 0.0
+
+var _wall_coyote_timer: float = 0.0
+var _last_wall_normal: Vector2 = Vector2.ZERO
+var _wall_lock_timer: float = 0.0
+
+var _dash_timer: float = 0.0
+var _dash_cd: float = 0.0
+var _dash_dir: Vector2 = Vector2.RIGHT
+var _dash_grace_timer: float = 0.0
+var _afterimage_timer: float = 0.0
+
+func _ready() -> void:
+	body = get_parent() as CharacterBody2D
+
+func set_locked(locked: bool) -> void:
+	is_locked = locked
+
+func apply_impulse(vec: Vector2) -> void:
+	if body:
+		body.velocity += vec
+
+func is_overdrive() -> bool:
+	return body != null and abs(body.velocity.x) > max_run_speed * 1.18
+
+func get_state_name() -> String:
+	if _dash_timer > 0.0:
+		return "冲刺中"
+	if body and body.is_on_floor():
+		return "超速滑行" if is_overdrive() else "地面"
+	if body and body.is_on_wall_only():
+		return "贴墙"
+	return "超速滞空" if is_overdrive() else "空中"
+
+func tick(delta: float, input_x: float, jump_pressed: bool, jump_held: bool, dash_pressed: bool) -> void:
+	if not body or is_locked:
+		return
+
+	# 各类计时器更新
+	_dash_cd = max(0.0, _dash_cd - delta)
+	_wall_lock_timer = max(0.0, _wall_lock_timer - delta)
+	_dash_grace_timer = max(0.0, _dash_grace_timer - delta)
+	_bhop_timer = max(0.0, _bhop_timer - delta)
+
+	if input_x != 0.0 and _wall_lock_timer <= 0.0:
+		facing = sign(input_x)
+
+	# 地面检测与落地瞬间记录（支持 B-Hop 保速）
+	var on_floor = body.is_on_floor()
+	if on_floor and not _was_on_floor:
+		if _last_y_vel > 120.0:
+			emit_signal("landed", _last_y_vel)
+		if abs(_pre_land_vx) > max_run_speed * 1.1:
+			_bhop_timer = bhop_window
+	_was_on_floor = on_floor
+
+	if on_floor:
+		_coyote_timer = coyote_time
+		_can_double_jump = true
+		_can_air_dash = true
+	else:
+		_coyote_timer = max(0.0, _coyote_timer - delta)
+
+	# 贴墙土狼时间（防止松开方向键那 1 帧吞掉蹬墙跳）
+	if body.is_on_wall_only():
+		_wall_coyote_timer = wall_coyote_time
+		_last_wall_normal = body.get_wall_normal()
+	else:
+		_wall_coyote_timer = max(0.0, _wall_coyote_timer - delta)
+
+	# 跳跃与冲刺输入缓冲
+	if jump_pressed:
+		_jump_buffer_timer = jump_buffer_time
+	else:
+		_jump_buffer_timer = max(0.0, _jump_buffer_timer - delta)
+
+	if dash_pressed:
+		_dash_buffer_timer = dash_buffer_time
+	else:
+		_dash_buffer_timer = max(0.0, _dash_buffer_timer - delta)
+
+	# 触发冲刺（地面随时受 CD 限制；空中每次滞空 1 次，落地或蹬墙刷新）
+	if _dash_buffer_timer > 0.0 and _dash_cd <= 0.0 and _dash_timer <= 0.0:
+		if on_floor or _can_air_dash:
+			if not on_floor:
+				_can_air_dash = false
+			var dx = input_x if input_x != 0.0 else facing
+			_dash_dir = Vector2(dx, 0.0).normalized()
+			facing = sign(dx)
+			_dash_timer = dash_duration
+			_dash_cd = dash_cooldown
+			_dash_buffer_timer = 0.0
+			_afterimage_timer = 0.0
+			emit_signal("dashed", _dash_dir)
+
+	if _dash_timer > 0.0:
+		_dash_timer -= delta
+		body.velocity = _dash_dir * dash_speed
+		_afterimage_timer -= delta
+		if _afterimage_timer <= 0.0:
+			JuiceManager.spawn_afterimage(body.get_parent(), body.global_position, Vector2(14, 22), Color(0.2, 0.9, 1.0), 0.15)
+			_afterimage_timer = 0.025
+
+		# 冲刺中按跳：立刻取消冲刺触发冲刺跳 / 冲刺蹬墙跳
+		if _jump_buffer_timer > 0.0:
+			if _coyote_timer > 0.0:
+				_execute_dash_jump()
+			elif _wall_coyote_timer > 0.0:
+				_dash_timer = 0.0
+				_execute_wall_jump(true)
+		elif _dash_timer <= 0.0:
+			# 冲刺自然结束：平滑过渡到略高于跑速的余速，不生硬刹停
+			body.velocity.x = _dash_dir.x * dash_end_speed
+			_dash_grace_timer = dash_jump_grace_time
+	else:
+		# 1. 重力（非对称 + 顶点微滞空 + 松键小跳）
+		if not on_floor:
+			if body.is_on_wall_only() and body.velocity.y > 0.0 and input_x != 0.0 and sign(input_x) == -sign(_last_wall_normal.x):
+				body.velocity.y = min(body.velocity.y + gravity * delta, wall_slide_speed)
+			else:
+				var g = gravity
+				if abs(body.velocity.y) < apex_threshold:
+					g *= apex_gravity_mult
+				elif body.velocity.y > 0.0:
+					g *= fall_gravity_mult
+				elif not jump_held and body.velocity.y < -80.0:
+					g *= jump_cut_mult
+				body.velocity.y = min(body.velocity.y + g * delta, max_fall_speed)
+
+		# 2. 水平速度（急转加速 + 超速动量保留 + B-Hop 期间保护动量）
+		var eff_input = 0.0 if _wall_lock_timer > 0.0 else input_x
+		if eff_input != 0.0:
+			var target = eff_input * max_run_speed
+			var is_turning = body.velocity.x != 0.0 and sign(body.velocity.x) != sign(eff_input)
+			if not is_turning and abs(body.velocity.x) > max_run_speed:
+				# 空中衰减极慢；地面在 B-Hop 窗口内也不立刻吃掉超速
+				var decay = air_drag_over_max
+				if on_floor:
+					decay = 240.0 if _bhop_timer > 0.0 else ground_friction * 0.45
+				body.velocity.x = move_toward(body.velocity.x, target, decay * delta)
+			else:
+				var accel: float
+				if on_floor:
+					accel = ground_turn_accel if is_turning else ground_accel
+				else:
+					var apex_bonus = 1.2 if abs(body.velocity.y) < apex_threshold else 1.0
+					accel = (air_turn_accel if is_turning else air_accel) * apex_bonus
+				body.velocity.x = move_toward(body.velocity.x, target, accel * delta)
+		else:
+			if on_floor:
+				var fric = 320.0 if _bhop_timer > 0.0 else ground_friction
+				body.velocity.x = move_toward(body.velocity.x, 0.0, fric * delta)
+			else:
+				body.velocity.x = move_toward(body.velocity.x, 0.0, 140.0 * delta)
+
+		# 3. 跳跃 / 冲刺跳容错 / B-Hop / 蹬墙跳 / 二段跳
+		if _jump_buffer_timer > 0.0:
+			if _coyote_timer > 0.0:
+				if _dash_grace_timer > 0.0:
+					_execute_dash_jump()
+				elif _bhop_timer > 0.0 and abs(_pre_land_vx) > max_run_speed * 1.1:
+					# 落地瞬间连跳：保留超速并微幅加速（B-Hop）
+					var keep_dir = sign(input_x) if input_x != 0.0 else sign(_pre_land_vx)
+					var boosted_vx = min(abs(_pre_land_vx) * 1.04, dash_speed * 0.95)
+					body.velocity.x = keep_dir * boosted_vx
+					body.velocity.y = jump_velocity * 0.97
+					_coyote_timer = 0.0
+					_jump_buffer_timer = 0.0
+					_bhop_timer = 0.0
+					emit_signal("bhopped", boosted_vx)
+				else:
+					body.velocity.y = jump_velocity
+					_coyote_timer = 0.0
+					_jump_buffer_timer = 0.0
+					emit_signal("jumped", false)
+			elif _wall_coyote_timer > 0.0:
+				_execute_wall_jump(is_overdrive())
+			elif _can_double_jump:
+				body.velocity.y = double_jump_velocity
+				if input_x != 0.0 and abs(body.velocity.x) < max_run_speed:
+					body.velocity.x = input_x * max_run_speed
+				_can_double_jump = false
+				_jump_buffer_timer = 0.0
+				emit_signal("jumped", true)
+
+		# 超速状态拖尾残影（给玩家清晰的速度正反馈）
+		if is_overdrive():
+			_afterimage_timer -= delta
+			if _afterimage_timer <= 0.0:
+				JuiceManager.spawn_afterimage(body.get_parent(), body.global_position, Vector2(14, 22), Color(1.0, 0.85, 0.25), 0.12)
+				_afterimage_timer = 0.045
+
+	if not on_floor:
+		_pre_land_vx = body.velocity.x
+	_last_y_vel = body.velocity.y
+	body.move_and_slide()
+
+func _execute_dash_jump() -> void:
+	_dash_timer = 0.0
+	_dash_grace_timer = 0.0
+	_jump_buffer_timer = 0.0
+	_coyote_timer = 0.0
+	body.velocity.y = jump_velocity * 0.94
+	body.velocity.x = _dash_dir.x * (dash_speed * dash_jump_keep_ratio)
+	emit_signal("dash_jumped", _dash_dir)
+
+func _execute_wall_jump(is_boosted: bool) -> void:
+	var boost = 1.25 if is_boosted else 1.0
+	body.velocity.x = _last_wall_normal.x * wall_jump_x * boost
+	body.velocity.y = wall_jump_y * (1.06 if is_boosted else 1.0)
+	facing = sign(_last_wall_normal.x)
+	_can_double_jump = true
+	_can_air_dash = true  # 蹬墙刷新空中冲刺，方便空中连段
+	_wall_coyote_timer = 0.0
+	_jump_buffer_timer = 0.0
+	_wall_lock_timer = wall_jump_lock_time
+	emit_signal("wall_jumped", _last_wall_normal, is_boosted)
