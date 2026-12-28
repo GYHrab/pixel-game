@@ -13,11 +13,14 @@ var _shake_strength: float = 0.0
 var _shake_decay: float = 38.0
 var _hitstop_timer: float = 0.0
 
-# 纯代码合成的分层音效缓存（低频重击 + 中频碎裂 + 高频刀风）
+# 纯代码合成的分层音效缓存（低频重击 + 中频碎裂 + 高频刀风 + 金属弹反）
 var _sfx_swing: AudioStreamWAV = null
 var _sfx_hit_light: AudioStreamWAV = null
 var _sfx_hit_heavy: AudioStreamWAV = null
 var _sfx_kill: AudioStreamWAV = null
+var _sfx_parry_normal: AudioStreamWAV = null
+var _sfx_parry_perfect: AudioStreamWAV = null
+var _sfx_phase_evade: AudioStreamWAV = null
 var _audio_pool: Array[AudioStreamPlayer] = []
 var _audio_idx: int = 0
 
@@ -90,6 +93,19 @@ func play_hit_sfx(combo_step: int, is_kill: bool) -> void:
 	elif _sfx_hit_light != null:
 		_play_stream(_sfx_hit_light, 1.05 + randf_range(-0.09, 0.09), -8.0)
 
+func play_parry_sfx(is_perfect: bool) -> void:
+	if not sfx_enabled:
+		return
+	if is_perfect and _sfx_parry_perfect != null:
+		_play_stream(_sfx_parry_perfect, 1.0 + randf_range(-0.04, 0.05), -4.0)
+	elif _sfx_parry_normal != null:
+		_play_stream(_sfx_parry_normal, 1.0 + randf_range(-0.06, 0.06), -7.0)
+
+func play_phase_sfx() -> void:
+	if not sfx_enabled or _sfx_phase_evade == null:
+		return
+	_play_stream(_sfx_phase_evade, 1.0 + randf_range(-0.06, 0.08), -6.0)
+
 func _play_stream(stream: AudioStreamWAV, pitch: float, vol_db: float) -> void:
 	if _audio_pool.is_empty():
 		return
@@ -141,6 +157,26 @@ func _build_procedural_sfx() -> void:
 		var chime = sin(TAU * 680.0 * t) * pow(1.0 - t / dur, 3.5) * 0.35
 		var crack = randf_range(-1.0, 1.0) * 0.45
 		return clamp((low + chime + crack) * env, -1.0, 1.0)
+	)
+	_sfx_parry_normal = _make_wav(0.16, func(t: float, dur: float) -> float:
+		var env = pow(1.0 - t / dur, 2.0)
+		var clang = sin(TAU * 720.0 * t) * 0.5 + sin(TAU * 1080.0 * t) * 0.3
+		var thud = sin(TAU * 160.0 * t) * 0.4
+		return clamp((clang + thud) * env, -1.0, 1.0)
+	)
+	_sfx_parry_perfect = _make_wav(0.32, func(t: float, dur: float) -> float:
+		var env = pow(1.0 - t / dur, 1.5)
+		# 清亮双频金属“叮——！”共鸣 + 瞬态重击
+		var ding = sin(TAU * 1320.0 * t) * 0.55 + sin(TAU * 1980.0 * t) * 0.35 + sin(TAU * 2640.0 * t) * 0.18
+		var punch = sin(TAU * lerpf(210.0, 55.0, min(t * 10.0, 1.0)) * t) * (0.65 if t < 0.07 else 0.0)
+		return clamp((ding * env + punch), -1.0, 1.0)
+	)
+	_sfx_phase_evade = _make_wav(0.18, func(t: float, dur: float) -> float:
+		var env = sin(PI * (t / dur))
+		# 虚空瞬身滑音（高频下扫 + 丝滑风声）
+		var sweep = sin(TAU * lerpf(980.0, 320.0, t / dur) * t) * 0.45
+		var air = randf_range(-1.0, 1.0) * 0.25
+		return clamp((sweep + air) * env, -1.0, 1.0)
 	)
 
 func _make_wav(duration: float, sample_fn: Callable) -> AudioStreamWAV:

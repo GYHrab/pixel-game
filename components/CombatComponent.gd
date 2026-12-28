@@ -70,6 +70,11 @@ func tick(delta: float, attack_pressed: bool, aim_dir: Vector2) -> void:
 func is_heavy_ready() -> bool:
 	return hit_combo_count >= 2
 
+func grant_heavy_ready() -> void:
+	# 精准弹反正反馈：直接填满重斩就绪！
+	hit_combo_count = 2
+	_combo_timer = max(combo_reset_time, 1.4)
+
 func _execute_attack(aim_dir: Vector2) -> void:
 	var aim = aim_dir.normalized() if aim_dir.length() > 0.01 else Vector2.RIGHT
 	var is_heavy = (hit_combo_count >= 2)

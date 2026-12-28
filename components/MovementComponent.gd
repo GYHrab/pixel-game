@@ -5,6 +5,8 @@ signal jumped(is_double: bool)
 signal bhopped(speed: float)
 signal wall_jumped(normal: Vector2, is_boosted: bool)
 signal dashed(dir: Vector2)
+signal phase_dashed(dir: Vector2)
+signal phase_evaded()
 signal dash_jumped(dir: Vector2)
 signal landed(impact_speed: float)
 
@@ -29,6 +31,7 @@ signal landed(impact_speed: float)
 @export var crouch_speed_mult: float = 0.35
 @export var jump_velocity: float = -365.0
 @export var double_jump_velocity: float = -330.0
+@export var double_jump_cooldown: float = 0.75
 
 # ===== 贴墙与蹬墙跳 =====
 @export var wall_slide_speed: float = 75.0
@@ -41,7 +44,7 @@ signal landed(impact_speed: float)
 @export var dash_speed: float = 560.0
 @export var dash_duration: float = 0.125
 @export var dash_end_speed: float = 290.0
-@export var dash_cooldown: float = 0.34
+@export var dash_cooldown: float = 0.70
 @export var dash_jump_keep_ratio: float = 0.86
 @export var dash_jump_grace_time: float = 0.09
 @export var bhop_window: float = 0.11
@@ -58,11 +61,13 @@ var facing: float = 1.0
 var is_locked: bool = false
 var is_crouching: bool = false
 var is_fast_falling: bool = false
+var is_phase_dash: bool = false
 
 var _coyote_timer: float = 0.0
 var _jump_buffer_timer: float = 0.0
 var _dash_buffer_timer: float = 0.0
 var _can_double_jump: bool = true
+var _double_jump_cd: float = 0.0
 var _can_air_dash: bool = true
 var _was_on_floor: bool = false
 var _last_y_vel: float = 0.0
@@ -77,6 +82,7 @@ var _dash_timer: float = 0.0
 var _dash_cd: float = 0.0
 var _dash_dir: Vector2 = Vector2.RIGHT
 var _dash_grace_timer: float = 0.0
+var _phase_grace_timer: float = 0.0
 var _afterimage_timer: float = 0.0
 
 func _ready() -> void:
@@ -92,11 +98,29 @@ func apply_impulse(vec: Vector2) -> void:
 func refresh_air_mobility() -> void:
 	_can_double_jump = true
 	_can_air_dash = true
+	_dash_cd = 0.0
+	_double_jump_cd = 0.0
+
+func get_dash_cd() -> float:
+	return _dash_cd
+
+func get_double_jump_cd() -> float:
+	return _double_jump_cd
+
+func is_phase_evading() -> bool:
+	return is_phase_dash or _phase_grace_timer > 0.0
+
+func trigger_phase_evade() -> void:
+	# 极限擦弹正反馈：返还 50% 冲刺 CD
+	_dash_cd = max(0.0, _dash_cd - dash_cooldown * 0.5)
+	emit_signal("phase_evaded")
 
 func is_overdrive() -> bool:
 	return body != null and abs(body.velocity.x) > max_run_speed * 1.18
 
 func get_state_name() -> String:
+	if is_phase_dash:
+		return "下蹲瞬身"
 	if _dash_timer > 0.0:
 		return "冲刺中"
 	if is_crouching:
@@ -115,8 +139,10 @@ func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jum
 
 	# 各类计时器更新
 	_dash_cd = max(0.0, _dash_cd - delta)
+	_double_jump_cd = max(0.0, _double_jump_cd - delta)
 	_wall_lock_timer = max(0.0, _wall_lock_timer - delta)
 	_dash_grace_timer = max(0.0, _dash_grace_timer - delta)
+	_phase_grace_timer = max(0.0, _phase_grace_timer - delta)
 	_bhop_timer = max(0.0, _bhop_timer - delta)
 
 	if input_x != 0.0 and _wall_lock_timer <= 0.0:
@@ -168,28 +194,38 @@ func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jum
 			_dash_cd = dash_cooldown
 			_dash_buffer_timer = 0.0
 			_afterimage_timer = 0.0
-			emit_signal("dashed", _dash_dir)
+			is_phase_dash = on_floor and down_held
+			if is_phase_dash:
+				emit_signal("phase_dashed", _dash_dir)
+			else:
+				emit_signal("dashed", _dash_dir)
 
 	if _dash_timer > 0.0:
-		is_crouching = on_floor and down_held
+		is_crouching = is_phase_dash or (on_floor and down_held)
 		is_fast_falling = false
 		_dash_timer -= delta
 		body.velocity = _dash_dir * dash_speed
 		_afterimage_timer -= delta
 		if _afterimage_timer <= 0.0:
-			var img_sz = Vector2(16, 13) if is_crouching else Vector2(14, 22)
-			JuiceManager.spawn_afterimage(body.get_parent(), body.global_position, img_sz, Color(0.2, 0.9, 1.0), 0.15)
-			_afterimage_timer = 0.025
+			var img_sz = Vector2(18, 12) if is_phase_dash else (Vector2(16, 13) if is_crouching else Vector2(14, 22))
+			var img_col = Color(0.65, 0.35, 1.0) if is_phase_dash else Color(0.2, 0.9, 1.0)
+			JuiceManager.spawn_afterimage(body.get_parent(), body.global_position, img_sz, img_col, 0.17)
+			_afterimage_timer = 0.022 if is_phase_dash else 0.025
 
 		# 冲刺中按跳：立刻取消冲刺触发冲刺跳 / 冲刺蹬墙跳
 		if _jump_buffer_timer > 0.0:
 			if _coyote_timer > 0.0:
+				is_phase_dash = false
 				_execute_dash_jump()
 			elif _wall_coyote_timer > 0.0:
 				_dash_timer = 0.0
+				is_phase_dash = false
 				_execute_wall_jump(true)
 		elif _dash_timer <= 0.0:
-			# 冲刺自然结束：平滑过渡到略高于跑速的余速，不生硬刹停
+			# 冲刺自然结束：下蹲瞬身多给 0.08s 尾部无敌保护，避免尾巴被子弹擦伤
+			if is_phase_dash:
+				_phase_grace_timer = 0.08
+				is_phase_dash = false
 			body.velocity.x = _dash_dir.x * dash_end_speed
 			_dash_grace_timer = dash_jump_grace_time
 	else:
@@ -267,11 +303,12 @@ func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jum
 					emit_signal("jumped", false)
 			elif _wall_coyote_timer > 0.0:
 				_execute_wall_jump(is_overdrive())
-			elif _can_double_jump:
+			elif _can_double_jump and _double_jump_cd <= 0.0:
 				body.velocity.y = double_jump_velocity
 				if input_x != 0.0 and abs(body.velocity.x) < max_run_speed:
 					body.velocity.x = input_x * max_run_speed
 				_can_double_jump = false
+				_double_jump_cd = double_jump_cooldown
 				_jump_buffer_timer = 0.0
 				emit_signal("jumped", true)
 

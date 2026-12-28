@@ -3,9 +3,11 @@ class_name DevPanel
 
 var _movement: MovementComponent = null
 var _combat: CombatComponent = null
-var _defaults: Array = []  # [{target, key, val, control}]
+var _parry: ParryComponent = null
+var _defaults: Array = []
 var _move_box: VBoxContainer = null
 var _combat_box: VBoxContainer = null
+var _parry_box: VBoxContainer = null
 
 const MOVE_PARAMS = [
 	{"key": "max_run_speed", "label": "最大跑速", "min": 120.0, "max": 420.0, "step": 10.0},
@@ -14,7 +16,8 @@ const MOVE_PARAMS = [
 	{"key": "jump_velocity", "label": "跳跃初速", "min": -550.0, "max": -220.0, "step": 10.0},
 	{"key": "wall_jump_x", "label": "蹬墙横推", "min": 180.0, "max": 480.0, "step": 10.0},
 	{"key": "dash_speed", "label": "冲刺速度", "min": 320.0, "max": 900.0, "step": 20.0},
-	{"key": "dash_cooldown", "label": "冲刺冷却", "min": 0.10, "max": 1.00, "step": 0.04},
+	{"key": "dash_cooldown", "label": "冲刺冷却", "min": 0.15, "max": 2.00, "step": 0.05},
+	{"key": "double_jump_cooldown", "label": "二段跳冷却", "min": 0.00, "max": 2.00, "step": 0.05},
 	{"key": "dash_jump_keep_ratio", "label": "冲刺跳保速", "min": 0.50, "max": 1.20, "step": 0.04},
 	{"key": "fast_fall_speed", "label": "快速下降速", "min": 560.0, "max": 1100.0, "step": 20.0},
 ]
@@ -32,9 +35,17 @@ const JUICE_PARAMS = [
 	{"key": "shake_mult", "label": "震屏倍率", "min": 0.0, "max": 2.5, "step": 0.1},
 ]
 
-func setup(movement: MovementComponent, combat: CombatComponent) -> void:
+const PARRY_PARAMS = [
+	{"key": "perfect_window", "label": "精准窗口(s)", "min": 0.06, "max": 0.30, "step": 0.01},
+	{"key": "normal_window", "label": "普通窗口(s)", "min": 0.15, "max": 0.50, "step": 0.02},
+	{"key": "whiff_cooldown", "label": "弹空冷却(s)", "min": 0.10, "max": 1.00, "step": 0.04},
+	{"key": "parry_radius", "label": "弹反半径", "min": 24.0, "max": 72.0, "step": 2.0},
+]
+
+func setup(movement: MovementComponent, combat: CombatComponent, parry: ParryComponent) -> void:
 	_movement = movement
 	_combat = combat
+	_parry = parry
 	visible = false
 	_build_ui()
 
@@ -49,27 +60,22 @@ func _build_ui() -> void:
 
 	var header = HBoxContainer.new()
 	var title = Label.new()
-	title.text = "开发者面板 (F1)"
+	title.text = "调参(F1)"
 	title.add_theme_font_size_override("font_size", 10)
 	title.add_theme_color_override("font_color", Color(0.25, 0.95, 1.0))
 	header.add_child(title)
 
-	var btn_move = Button.new()
-	btn_move.text = "身法"
-	btn_move.focus_mode = Control.FOCUS_NONE
-	btn_move.add_theme_font_size_override("font_size", 9)
-
-	var btn_combat = Button.new()
-	btn_combat.text = "打击感"
-	btn_combat.focus_mode = Control.FOCUS_NONE
-	btn_combat.add_theme_font_size_override("font_size", 9)
-
+	var btn_move = _make_tab_btn("身法")
+	var btn_combat = _make_tab_btn("打击感")
+	var btn_parry = _make_tab_btn("弹反")
 	header.add_child(btn_move)
 	header.add_child(btn_combat)
+	header.add_child(btn_parry)
 	root.add_child(header)
 
 	_move_box = VBoxContainer.new()
 	_move_box.add_theme_constant_override("separation", 2)
+	_move_box.visible = false
 	root.add_child(_move_box)
 
 	_combat_box = VBoxContainer.new()
@@ -77,29 +83,26 @@ func _build_ui() -> void:
 	_combat_box.visible = false
 	root.add_child(_combat_box)
 
-	# 默认展示打击感页，方便 2.2 试玩
-	_move_box.visible = false
-	_combat_box.visible = true
+	_parry_box = VBoxContainer.new()
+	_parry_box.add_theme_constant_override("separation", 2)
+	_parry_box.visible = true
+	root.add_child(_parry_box)
 
-	btn_move.pressed.connect(func():
-		_move_box.visible = true
-		_combat_box.visible = false
-	)
-	btn_combat.pressed.connect(func():
-		_move_box.visible = false
-		_combat_box.visible = true
-	)
+	btn_move.pressed.connect(func(): _show_tab(_move_box))
+	btn_combat.pressed.connect(func(): _show_tab(_combat_box))
+	btn_parry.pressed.connect(func(): _show_tab(_parry_box))
 
 	for p in MOVE_PARAMS:
 		_add_slider(_move_box, _movement, p)
-
 	for p in JUICE_PARAMS:
 		_add_slider(_combat_box, JuiceManager, p)
 	for p in COMBAT_PARAMS:
 		_add_slider(_combat_box, _combat, p)
-
 	_add_toggle(_combat_box, JuiceManager, "show_damage_numbers", "显示伤害跳字")
-	_add_toggle(_combat_box, JuiceManager, "sfx_enabled", "开启三层打击音效")
+	_add_toggle(_combat_box, JuiceManager, "sfx_enabled", "开启分层音效")
+
+	for p in PARRY_PARAMS:
+		_add_slider(_parry_box, _parry, p)
 
 	var reset_btn = Button.new()
 	reset_btn.text = "恢复全部默认参数"
@@ -107,6 +110,18 @@ func _build_ui() -> void:
 	reset_btn.add_theme_font_size_override("font_size", 9)
 	reset_btn.pressed.connect(_reset_defaults)
 	root.add_child(reset_btn)
+
+func _make_tab_btn(txt: String) -> Button:
+	var b = Button.new()
+	b.text = txt
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", 9)
+	return b
+
+func _show_tab(box: VBoxContainer) -> void:
+	_move_box.visible = (box == _move_box)
+	_combat_box.visible = (box == _combat_box)
+	_parry_box.visible = (box == _parry_box)
 
 func _add_slider(parent_box: VBoxContainer, target: Object, p: Dictionary) -> void:
 	var key = p["key"]

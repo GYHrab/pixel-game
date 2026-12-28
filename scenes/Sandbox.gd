@@ -13,12 +13,12 @@ var _tech_timer: float = 0.0
 func _ready() -> void:
 	_build_sandbox_geometry()
 	_spawn_test_dummies()
-	dev_panel.setup(player.movement, player.combat)
+	dev_panel.setup(player.movement, player.combat, player.parry)
 	player.tech_triggered.connect(_on_tech_triggered)
 
 func _on_tech_triggered(tech_name: String) -> void:
 	_tech_text = tech_name
-	_tech_timer = 1.1
+	_tech_timer = 1.2
 
 func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("restart"):
@@ -33,24 +33,27 @@ func _process(delta: float) -> void:
 	var spd = int(player.velocity.length())
 	var state = player.movement.get_state_name()
 	var combo_txt = "重斩就绪!" if player.combat.is_heavy_ready() else "%d/2" % player.combat.hit_combo_count
+	var dash_txt = "就绪" if player.movement.get_dash_cd() <= 0.0 else "%.1fs" % player.movement.get_dash_cd()
+	var dj_txt = "就绪" if player.movement.get_double_jump_cd() <= 0.0 else "%.1fs" % player.movement.get_double_jump_cd()
 	var tech_part = ("   ★ " + _tech_text) if _tech_text != "" else ""
-	status_label.text = "速度: %d   状态: %s   命中连击: %s%s   [F1] 调参   [R] 重置\nA/D移动  S下蹲/速降  空格跳  Shift冲刺  J连斩(命中2下出重斩 / W+J上斩 / S+J下劈弹跳)" % [
-		spd, state, combo_txt, tech_part
+	status_label.text = "HP:%d/%d  速:%d  冲刺:%s  二段跳:%s  连击:%s%s  [F1]调参\nA/D移动  S蹲/速降  Shift+S无敌瞬身穿弹  空格跳  J连斩  L弹反(精准反杀+全刷CD)" % [
+		player.health.hp, player.health.max_hp, spd, dash_txt, dj_txt, combo_txt, tech_part
 	]
 
 func _spawn_test_dummies() -> void:
 	var configs = [
-		{"pos": Vector2(240, 275), "heavy": false},
-		{"pos": Vector2(430, 150), "heavy": false},
-		{"pos": Vector2(520, 275), "heavy": true},
-		{"pos": Vector2(660, 150), "heavy": false},
-		{"pos": Vector2(880, 95), "heavy": true},
+		{"pos": Vector2(240, 275), "heavy": false, "ranged": false},
+		{"pos": Vector2(430, 150), "heavy": false, "ranged": true},
+		{"pos": Vector2(520, 275), "heavy": true, "ranged": false},
+		{"pos": Vector2(660, 150), "heavy": false, "ranged": true},
+		{"pos": Vector2(880, 95), "heavy": true, "ranged": false},
 	]
 	for c in configs:
 		var d = CharacterBody2D.new()
 		d.set_script(DummyScript)
 		d.position = c["pos"]
 		d.is_heavy = c["heavy"]
+		d.is_ranged = c["ranged"]
 		d.collision_layer = 2
 		d.collision_mask = 1
 
