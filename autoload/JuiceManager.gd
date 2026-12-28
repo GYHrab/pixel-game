@@ -21,6 +21,8 @@ var _sfx_kill: AudioStreamWAV = null
 var _sfx_parry_normal: AudioStreamWAV = null
 var _sfx_parry_perfect: AudioStreamWAV = null
 var _sfx_phase_evade: AudioStreamWAV = null
+var _sfx_charge_ready: AudioStreamWAV = null
+var _sfx_charge_release: AudioStreamWAV = null
 var _audio_pool: Array[AudioStreamPlayer] = []
 var _audio_idx: int = 0
 
@@ -106,6 +108,21 @@ func play_phase_sfx() -> void:
 		return
 	_play_stream(_sfx_phase_evade, 1.0 + randf_range(-0.06, 0.08), -6.0)
 
+func play_charge_ready_sfx(tier: int = 1) -> void:
+	if not sfx_enabled or _sfx_charge_ready == null:
+		return
+	var pitches = [0.85, 1.15, 1.48]
+	var p = pitches[clamp(tier - 1, 0, 2)]
+	var vol = -9.0 + float(tier) * 1.8
+	_play_stream(_sfx_charge_ready, p, vol)
+
+func play_charge_release_sfx(tier: int, is_perfect: bool) -> void:
+	if not sfx_enabled or _sfx_charge_release == null:
+		return
+	var p = 1.12 if is_perfect else (1.18 - float(tier) * 0.1)
+	var vol = -3.5 if is_perfect else (-8.5 + float(tier) * 1.5)
+	_play_stream(_sfx_charge_release, p, vol)
+
 func _play_stream(stream: AudioStreamWAV, pitch: float, vol_db: float) -> void:
 	if _audio_pool.is_empty():
 		return
@@ -177,6 +194,17 @@ func _build_procedural_sfx() -> void:
 		var sweep = sin(TAU * lerpf(980.0, 320.0, t / dur) * t) * 0.45
 		var air = randf_range(-1.0, 1.0) * 0.25
 		return clamp((sweep + air) * env, -1.0, 1.0)
+	)
+	_sfx_charge_ready = _make_wav(0.14, func(t: float, dur: float) -> float:
+		var env = pow(1.0 - t / dur, 2.0)
+		return clamp((sin(TAU * 1560.0 * t) * 0.45 + sin(TAU * 2340.0 * t) * 0.25) * env, -1.0, 1.0)
+	)
+	_sfx_charge_release = _make_wav(0.28, func(t: float, dur: float) -> float:
+		var env = pow(1.0 - t / dur, 1.4)
+		var boom = sin(TAU * lerpf(190.0, 36.0, t / dur) * t) * 0.85
+		var slash = randf_range(-1.0, 1.0) * (0.65 if t < 0.08 else 0.2)
+		var ring = sin(TAU * 920.0 * t) * pow(1.0 - t / dur, 3.0) * 0.35
+		return clamp((boom + slash + ring) * env, -1.0, 1.0)
 	)
 
 func _make_wav(duration: float, sample_fn: Callable) -> AudioStreamWAV:

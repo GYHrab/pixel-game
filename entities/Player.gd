@@ -33,6 +33,8 @@ func _ready() -> void:
 	movement.landed.connect(_on_landed)
 	combat.attack_started.connect(_on_attack_started)
 	combat.pogo_bounced.connect(_on_pogo_bounced)
+	combat.charge_tier_reached.connect(_on_charge_tier_reached)
+	combat.charge_released.connect(_on_charge_released)
 	parry.parry_started.connect(_on_parry_started)
 	parry.parry_normal.connect(_on_parry_normal)
 	parry.parry_perfect.connect(_on_parry_perfect)
@@ -73,16 +75,22 @@ func _physics_process(delta: float) -> void:
 	var jump_held = Input.is_action_pressed("jump")
 	var dash_pressed = Input.is_action_just_pressed("dash")
 	var attack_pressed = Input.is_action_just_pressed("attack")
+	var attack_held = Input.is_action_pressed("attack")
 	var parry_pressed = Input.is_action_just_pressed("parry")
 
 	_current_aim = _get_keyboard_aim(input_x)
+
+	# 冲刺或弹反随时可取消蓄力（输入响应第一优先）
+	if (dash_pressed or parry_pressed) and combat.is_charging:
+		combat.cancel_charge()
 
 	if parry_pressed:
 		parry.try_parry()
 	parry.tick(delta)
 
-	combat.tick(delta, attack_pressed, _current_aim)
-	movement.tick(delta, input_x, down_held, jump_pressed, jump_held, dash_pressed)
+	combat.tick(delta, attack_pressed, attack_held, _current_aim)
+	# 蓄力期间由 MovementComponent 统一限制水平微调与空中缓降
+	movement.tick(delta, input_x, down_held, jump_pressed, jump_held, dash_pressed, combat.is_charging)
 
 	# 同步下蹲碰撞箱高度（脚底紧贴地面）
 	var rect_shape = col_shape.shape as RectangleShape2D
@@ -127,16 +135,16 @@ func _on_parry_normal(_kind: String, _source: Node) -> void:
 	emit_signal("tech_triggered", "普通弹反 GUARD!")
 
 func _on_parry_perfect(_kind: String, _source: Node) -> void:
-	# 精准弹反超高正反馈：满重斩 + 刷新空中机动 + 强顿帧 + 金色冲击波 + 清亮金属“叮！”
+	# 精准弹反超高正反馈：下一次点J直出满蓄力重击 + 刷新冲刺/二段跳 + 强顿帧 + 金色冲击波 + 金属“叮！”
 	visual_scale = Vector2(1.48, 0.68)
-	combat.grant_heavy_ready()
+	combat.grant_perfect_counter()
 	movement.refresh_air_mobility()
 	JuiceManager.hitstop(0.13)
 	JuiceManager.shake(9.5)
 	JuiceManager.spawn_shockwave(get_parent(), global_position, 56.0, 6.0, Color(1.0, 0.9, 0.25), 0.25)
 	JuiceManager.spawn_burst(get_parent(), global_position, _current_aim, Color(1.0, 0.92, 0.3), 18, 0.3, 1.35)
 	JuiceManager.play_parry_sfx(true)
-	emit_signal("tech_triggered", "精准弹反 PERFECT! (重斩就绪!)")
+	emit_signal("tech_triggered", "精准弹反 PERFECT! 点J直出满蓄重击!")
 
 func _on_attack_started(combo_step: int, _aim: Vector2) -> void:
 	_swing_flash = 0.09
@@ -148,6 +156,26 @@ func _on_pogo_bounced() -> void:
 	movement.refresh_air_mobility()
 	visual_scale = Vector2(0.72, 1.38)
 	emit_signal("tech_triggered", "下劈弹跳 POGO!")
+
+func _on_charge_tier_reached(tier: int) -> void:
+	visual_scale = Vector2(1.16 + float(tier) * 0.08, 0.88 - float(tier) * 0.06)
+	var col = Color(0.3, 0.92, 1.0) if tier == 1 else (Color(1.0, 0.3, 0.85) if tier == 2 else Color(1.0, 0.96, 0.45))
+	JuiceManager.spawn_shockwave(get_parent(), global_position, 18.0 + float(tier) * 10.0, 2.0 + float(tier), col, 0.16)
+	if tier == 3:
+		JuiceManager.shake(2.5)
+		emit_signal("tech_triggered", "3段满蓄 MAX! 立刻松开J完美爆发!")
+	elif tier == 2:
+		emit_signal("tech_triggered", "2段蓄力!")
+	else:
+		emit_signal("tech_triggered", "1段蓄力")
+
+func _on_charge_released(tier: int, is_perfect: bool, _aim: Vector2) -> void:
+	_swing_flash = 0.12 + float(tier) * 0.03
+	visual_scale = Vector2(1.32 + float(tier) * 0.1, 0.78 - float(tier) * 0.05)
+	if is_perfect:
+		emit_signal("tech_triggered", "3段完美爆发斩 PERFECT MAX!")
+	else:
+		emit_signal("tech_triggered", "%d段蓄力斩!" % tier)
 
 func _on_jumped(is_double: bool) -> void:
 	visual_scale = Vector2(0.74, 1.32)
@@ -218,7 +246,57 @@ func _draw() -> void:
 		var ring_col = Color(1.0, 0.92, 0.25, 0.9) if parry.is_in_perfect_window() else Color(0.3, 0.9, 1.0, 0.65)
 		draw_arc(Vector2.ZERO, 20.0, 0.0, TAU, 24, ring_col, 2.5 if parry.is_in_perfect_window() else 1.8, false)
 
-	# 指向当前攻击方向的武士刀轮廓（重斩就绪时刀身泛品红光）
-	var heavy_glow = combat.is_heavy_ready() or (_swing_flash > 0.0 and combat.combo_step == 3)
-	var blade_col = Color(1.0, 0.35, 0.85) if heavy_glow else Color(0.85, 0.98, 1.0)
-	draw_line(_current_aim * 4.0, _current_aim * (20.0 if heavy_glow else 18.0), blade_col, 2.5 if heavy_glow else 2.0)
+	# 长按 K 三段逐级蓄力光效（0段微光 -> 1段青蓝亮 -> 2段品红双环强光 -> 3段金白爆发辉光）
+	if combat.is_charging:
+		var r_ratio = combat.get_charge_ratio()
+		var tier = combat.charge_tier
+		var pulse = 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.025)
+		if tier == 0:
+			draw_arc(Vector2.ZERO, lerpf(28.0, 20.0, r_ratio / 0.28), 0.0, TAU * max(r_ratio, 0.12), 18, Color(0.4, 0.75, 0.95, 0.35), 1.4, false)
+		elif tier == 1:
+			# 1段：青蓝单环 + 微亮核
+			draw_circle(Vector2.ZERO, 14.0, Color(0.25, 0.9, 1.0, 0.12))
+			draw_arc(Vector2.ZERO, 20.0, 0.0, TAU, 22, Color(0.3, 0.95, 1.0, 0.75), 2.2, false)
+		elif tier == 2:
+			# 2段：高亮品红双环 + 较亮光晕
+			draw_circle(Vector2.ZERO, 18.0 + pulse * 2.0, Color(1.0, 0.28, 0.85, 0.22))
+			draw_arc(Vector2.ZERO, 23.0, 0.0, TAU, 24, Color(1.0, 0.35, 0.88, 0.92), 2.8, false)
+			draw_arc(Vector2.ZERO, 15.0, 0.0, TAU, 20, Color(1.0, 0.8, 0.95, 0.75), 1.8, false)
+		else:
+			# 3段满蓄：耀眼金白爆发辉光 + 外圈脉冲光环（完美窗口额外增亮闪白）
+			var perf = combat.is_charge_perfect_window()
+			var glow_a = (0.42 if perf else 0.30) + pulse * 0.12
+			draw_circle(Vector2.ZERO, 24.0 + pulse * 4.0, Color(1.0, 0.94, 0.45, glow_a))
+			draw_circle(Vector2.ZERO, 13.0, Color(1.0, 1.0, 1.0, 0.45 if perf else 0.25))
+			draw_arc(Vector2.ZERO, 28.0 + pulse * 3.0, 0.0, TAU, 28, Color(1.0, 0.95, 0.35, 1.0), 3.6 if perf else 3.0, false)
+			draw_arc(Vector2.ZERO, 18.0, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.95), 2.2, false)
+
+	# 指向当前攻击方向的武士刀轮廓（随蓄力段位越来越亮、越来越长）
+	var blade_col = Color(0.85, 0.98, 1.0)
+	var blade_len = 18.0
+	var blade_w = 2.0
+	if combat.is_charging:
+		if combat.charge_tier == 1:
+			blade_col = Color(0.35, 0.98, 1.0)
+			blade_len = 20.0
+			blade_w = 2.5
+		elif combat.charge_tier == 2:
+			blade_col = Color(1.0, 0.42, 0.9)
+			blade_len = 23.0
+			blade_w = 3.2
+		elif combat.charge_tier >= 3:
+			blade_col = Color(1.0, 1.0, 0.85) if combat.is_charge_perfect_window() else Color(1.0, 0.92, 0.35)
+			blade_len = 27.0
+			blade_w = 4.0
+	elif combat.is_counter_ready():
+		# 精准弹反后满蓄反击就绪：耀眼金白刀身 + 脉冲光环
+		var pulse = 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.03)
+		draw_arc(Vector2.ZERO, 22.0 + pulse * 3.0, 0.0, TAU, 24, Color(1.0, 0.94, 0.35, 0.85), 2.4, false)
+		blade_col = Color(1.0, 0.98, 0.65)
+		blade_len = 26.0
+		blade_w = 3.8
+	elif combat.is_heavy_ready() or (_swing_flash > 0.0 and combat.combo_step == 3):
+		blade_col = Color(1.0, 0.35, 0.85)
+		blade_len = 20.0
+		blade_w = 2.5
+	draw_line(_current_aim * 4.0, _current_aim * blade_len, blade_col, blade_w)

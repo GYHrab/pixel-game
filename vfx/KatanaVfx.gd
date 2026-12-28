@@ -37,3 +37,43 @@ func play_hit(parent: Node, hit_pos: Vector2, aim: Vector2, combo_step: int, is_
 		JuiceManager.spawn_shockwave(parent, hit_pos, 34.0, 4.0, spark_color, 0.18)
 	else:
 		JuiceManager.spawn_burst(parent, hit_pos, aim, spark_color, 10, 0.22, 0.95)
+
+func play_charge_release(parent: Node, origin: Vector2, aim: Vector2, tier: int, is_perfect: bool) -> void:
+	if not is_instance_valid(parent):
+		return
+	var offset_pos = origin + aim * (14.0 + float(tier) * 3.0)
+	if tier == 1:
+		# 1 段：青蓝亮弧
+		var a1 = VfxNodeScript.new()
+		a1.setup_slash_arc(offset_pos, aim.angle(), 48.0, 1.15, 9.0, light_color, 1.0, 0.16)
+		parent.add_child(a1)
+		JuiceManager.spawn_burst(parent, offset_pos, aim, light_color, 10, 0.22, 1.05)
+	elif tier == 2:
+		# 2 段：品红双层强弧 + 冲击波
+		var a2 = VfxNodeScript.new()
+		a2.setup_slash_arc(offset_pos, aim.angle(), 62.0, 1.38, 13.0, heavy_color, 1.0, 0.20)
+		parent.add_child(a2)
+		var sub2 = VfxNodeScript.new()
+		sub2.setup_slash_arc(offset_pos, aim.angle(), 48.0, 1.20, 7.0, light_color, -1.0, 0.17)
+		parent.add_child(sub2)
+		JuiceManager.spawn_shockwave(parent, offset_pos, 46.0, 4.5, heavy_color, 0.20)
+		JuiceManager.spawn_burst(parent, offset_pos, aim, heavy_color, 16, 0.26, 1.25)
+	else:
+		# 3 段满蓄 / 完美爆发：超亮金白 + 品红三层拔刀大弧 + 双冲击波
+		var col_main = Color(1.0, 0.96, 0.55, 1.0) if is_perfect else Color(1.0, 0.85, 0.2, 1.0)
+		var outer = VfxNodeScript.new()
+		outer.setup_slash_arc(offset_pos, aim.angle(), 84.0 if is_perfect else 74.0, 1.65, 18.0 if is_perfect else 15.0, col_main, 1.0, 0.32)
+		parent.add_child(outer)
+
+		var mid = VfxNodeScript.new()
+		mid.setup_slash_arc(offset_pos, aim.angle(), 66.0 if is_perfect else 58.0, 1.45, 11.0, heavy_color, -1.0, 0.28)
+		parent.add_child(mid)
+
+		var inner = VfxNodeScript.new()
+		inner.setup_slash_arc(offset_pos, aim.angle(), 48.0, 1.25, 6.0, Color(1.0, 1.0, 1.0), 1.0, 0.24)
+		parent.add_child(inner)
+
+		JuiceManager.spawn_shockwave(parent, offset_pos, 72.0 if is_perfect else 58.0, 6.5, col_main, 0.32)
+		if is_perfect:
+			JuiceManager.spawn_shockwave(parent, offset_pos, 48.0, 4.5, heavy_color, 0.26)
+		JuiceManager.spawn_burst(parent, offset_pos, aim, col_main, 26 if is_perfect else 18, 0.38, 1.55)

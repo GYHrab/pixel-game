@@ -28,6 +28,9 @@ signal landed(impact_speed: float)
 @export var max_fall_speed: float = 560.0
 @export var fast_fall_speed: float = 780.0
 @export var fast_fall_gravity_mult: float = 2.6
+@export var charge_air_fall_speed: float = 115.0    # 空中长按 K 蓄力时的缓降速度上限
+@export var charge_air_gravity_mult: float = 0.42   # 空中蓄力时的柔和重力倍率
+@export var charge_move_speed_mult: float = 0.16    # 蓄力期间水平只能微调一点点
 @export var crouch_speed_mult: float = 0.35
 @export var jump_velocity: float = -365.0
 @export var double_jump_velocity: float = -330.0
@@ -133,7 +136,7 @@ func get_state_name() -> String:
 		return "贴墙"
 	return "超速滞空" if is_overdrive() else "空中"
 
-func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jump_held: bool, dash_pressed: bool) -> void:
+func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jump_held: bool, dash_pressed: bool, slow_fall: bool = false) -> void:
 	if not body or is_locked:
 		return
 
@@ -244,6 +247,12 @@ func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jum
 					cap = fast_fall_speed
 					if body.velocity.y < 180.0:
 						body.velocity.y = max(body.velocity.y, 180.0)
+				elif slow_fall and body.velocity.y > 0.0:
+					# 空中长按 K 蓄力缓降：下落变慢，松手立刻恢复正常
+					g *= charge_air_gravity_mult
+					cap = charge_air_fall_speed
+					if body.velocity.y > cap:
+						body.velocity.y = move_toward(body.velocity.y, cap, 1600.0 * delta)
 				elif abs(body.velocity.y) < apex_threshold:
 					g *= apex_gravity_mult
 				elif body.velocity.y > 0.0:
@@ -252,34 +261,41 @@ func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jum
 					g *= jump_cut_mult
 				body.velocity.y = min(body.velocity.y + g * delta, cap)
 
-		# 2. 水平速度（急转加速 + 超速动量保留；高速下按 S 不踩死刹车，保持低姿态平滑滑过）
+		# 2. 水平速度（蓄力时压低水平移动只允许微调；正常态保留急转加速与超速动量）
 		var eff_input = 0.0 if _wall_lock_timer > 0.0 else input_x
-		var run_cap = max_run_speed * (crouch_speed_mult if is_crouching else 1.0)
-		if eff_input != 0.0:
-			var target = eff_input * run_cap
-			var is_turning = body.velocity.x != 0.0 and sign(body.velocity.x) != sign(eff_input)
-			if not is_turning and abs(body.velocity.x) > run_cap:
-				var decay = air_drag_over_max
-				if on_floor:
-					if is_crouching:
-						decay = 360.0  # 低姿态保速衰减，Shift+S 不呆滞急刹
-					else:
-						decay = 240.0 if _bhop_timer > 0.0 else ground_friction * 0.45
-				body.velocity.x = move_toward(body.velocity.x, target, decay * delta)
-			else:
-				var accel: float
-				if on_floor:
-					accel = ground_turn_accel if is_turning else ground_accel
-				else:
-					var apex_bonus = 1.2 if abs(body.velocity.y) < apex_threshold else 1.0
-					accel = (air_turn_accel if is_turning else air_accel) * apex_bonus
-				body.velocity.x = move_toward(body.velocity.x, target, accel * delta)
+		if slow_fall:
+			# 蓄力期间水平只允许极小幅度微调，并迅速收稳起手惯性（空中下落逻辑不变）
+			var charge_cap = max_run_speed * charge_move_speed_mult
+			var charge_target = eff_input * charge_cap
+			var damp = 1800.0 if on_floor else 950.0
+			body.velocity.x = move_toward(body.velocity.x, charge_target, damp * delta)
 		else:
-			if on_floor:
-				var fric = 360.0 if (is_crouching and abs(body.velocity.x) > max_run_speed * 0.6) else (320.0 if _bhop_timer > 0.0 else ground_friction)
-				body.velocity.x = move_toward(body.velocity.x, 0.0, fric * delta)
+			var run_cap = max_run_speed * (crouch_speed_mult if is_crouching else 1.0)
+			if eff_input != 0.0:
+				var target = eff_input * run_cap
+				var is_turning = body.velocity.x != 0.0 and sign(body.velocity.x) != sign(eff_input)
+				if not is_turning and abs(body.velocity.x) > run_cap:
+					var decay = air_drag_over_max
+					if on_floor:
+						if is_crouching:
+							decay = 360.0  # 低姿态保速衰减，Shift+S 不呆滞急刹
+						else:
+							decay = 240.0 if _bhop_timer > 0.0 else ground_friction * 0.45
+					body.velocity.x = move_toward(body.velocity.x, target, decay * delta)
+				else:
+					var accel: float
+					if on_floor:
+						accel = ground_turn_accel if is_turning else ground_accel
+					else:
+						var apex_bonus = 1.2 if abs(body.velocity.y) < apex_threshold else 1.0
+						accel = (air_turn_accel if is_turning else air_accel) * apex_bonus
+					body.velocity.x = move_toward(body.velocity.x, target, accel * delta)
 			else:
-				body.velocity.x = move_toward(body.velocity.x, 0.0, 140.0 * delta)
+				if on_floor:
+					var fric = 360.0 if (is_crouching and abs(body.velocity.x) > max_run_speed * 0.6) else (320.0 if _bhop_timer > 0.0 else ground_friction)
+					body.velocity.x = move_toward(body.velocity.x, 0.0, fric * delta)
+				else:
+					body.velocity.x = move_toward(body.velocity.x, 0.0, 140.0 * delta)
 
 		# 3. 跳跃 / 冲刺跳容错 / B-Hop / 蹬墙跳 / 二段跳
 		if _jump_buffer_timer > 0.0:

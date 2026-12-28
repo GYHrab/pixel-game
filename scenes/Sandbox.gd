@@ -32,11 +32,11 @@ func _process(delta: float) -> void:
 
 	var spd = int(player.velocity.length())
 	var state = player.movement.get_state_name()
-	var combo_txt = "重斩就绪!" if player.combat.is_heavy_ready() else "%d/2" % player.combat.hit_combo_count
+	var combo_txt = "满蓄反击就绪!" if player.combat.is_counter_ready() else ("第3段高伤!" if player.combat.is_heavy_ready() else "%d/2" % player.combat.hit_combo_count)
 	var dash_txt = "就绪" if player.movement.get_dash_cd() <= 0.0 else "%.1fs" % player.movement.get_dash_cd()
 	var dj_txt = "就绪" if player.movement.get_double_jump_cd() <= 0.0 else "%.1fs" % player.movement.get_double_jump_cd()
 	var tech_part = ("   ★ " + _tech_text) if _tech_text != "" else ""
-	status_label.text = "HP:%d/%d  速:%d  冲刺:%s  二段跳:%s  连击:%s%s  [F1]调参\nA/D移动  S蹲/速降  Shift+S无敌瞬身穿弹  空格跳  J连斩  L弹反(精准反杀+全刷CD)" % [
+	status_label.text = "HP:%d/%d  速:%d  冲刺:%s  二段跳:%s  连击:%s%s  [F1]调参\nA/D移  S蹲/速降  Shift+S瞬身穿弹  空格跳  点J连斩 / 长按J三段蓄力(青→品红→金白)  L弹反" % [
 		player.health.hp, player.health.max_hp, spd, dash_txt, dj_txt, combo_txt, tech_part
 	]
 

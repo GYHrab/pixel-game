@@ -20,6 +20,7 @@ const MOVE_PARAMS = [
 	{"key": "double_jump_cooldown", "label": "二段跳冷却", "min": 0.00, "max": 2.00, "step": 0.05},
 	{"key": "dash_jump_keep_ratio", "label": "冲刺跳保速", "min": 0.50, "max": 1.20, "step": 0.04},
 	{"key": "fast_fall_speed", "label": "快速下降速", "min": 560.0, "max": 1100.0, "step": 20.0},
+	{"key": "charge_air_fall_speed", "label": "空中蓄力降速", "min": 40.0, "max": 260.0, "step": 10.0},
 ]
 
 const COMBAT_PARAMS = [
@@ -28,6 +29,8 @@ const COMBAT_PARAMS = [
 	{"key": "knockback_mult", "label": "击退倍率", "min": 0.2, "max": 2.5, "step": 0.1},
 	{"key": "lunge_speed", "label": "挥刀前冲", "min": 0.0, "max": 260.0, "step": 10.0},
 	{"key": "heavy_magnet_step", "label": "重斩吸附距", "min": 0.0, "max": 60.0, "step": 4.0},
+	{"key": "combo_reset_time", "label": "连击保留(s)", "min": 0.4, "max": 4.0, "step": 0.2},
+	{"key": "charge_full_time", "label": "J满3段时长", "min": 0.50, "max": 3.00, "step": 0.05},
 ]
 
 const JUICE_PARAMS = [
@@ -98,6 +101,7 @@ func _build_ui() -> void:
 		_add_slider(_combat_box, JuiceManager, p)
 	for p in COMBAT_PARAMS:
 		_add_slider(_combat_box, _combat, p)
+	_add_toggle(_combat_box, _combat, "allow_air_combo_charge", "空挥轻击可存重斩")
 	_add_toggle(_combat_box, JuiceManager, "show_damage_numbers", "显示伤害跳字")
 	_add_toggle(_combat_box, JuiceManager, "sfx_enabled", "开启分层音效")
 

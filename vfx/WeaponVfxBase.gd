@@ -7,3 +7,6 @@ func play_swing(_parent: Node, _origin: Vector2, _aim: Vector2, _combo_step: int
 
 func play_hit(_parent: Node, _hit_pos: Vector2, _aim: Vector2, _combo_step: int, _is_kill: bool) -> void:
 	pass
+
+func play_charge_release(_parent: Node, _origin: Vector2, _aim: Vector2, _tier: int, _is_perfect: bool) -> void:
+	pass
