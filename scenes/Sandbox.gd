@@ -1,5 +1,8 @@
 extends Node2D
 
+const DummyScript = preload("res://entities/TestDummy.gd")
+const HealthScript = preload("res://components/HealthComponent.gd")
+
 @onready var player: CharacterBody2D = $Player
 @onready var status_label: Label = $HUD/StatusLabel
 @onready var dev_panel: DevPanel = $HUD/DevPanel
@@ -9,12 +12,13 @@ var _tech_timer: float = 0.0
 
 func _ready() -> void:
 	_build_sandbox_geometry()
-	dev_panel.setup(player.movement)
+	_spawn_test_dummies()
+	dev_panel.setup(player.movement, player.combat)
 	player.tech_triggered.connect(_on_tech_triggered)
 
 func _on_tech_triggered(tech_name: String) -> void:
 	_tech_text = tech_name
-	_tech_timer = 1.2
+	_tech_timer = 1.1
 
 func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("restart"):
@@ -27,28 +31,55 @@ func _process(delta: float) -> void:
 			_tech_text = ""
 
 	var spd = int(player.velocity.length())
-	var hspd = int(abs(player.velocity.x))
 	var state = player.movement.get_state_name()
+	var combo_txt = "重斩就绪!" if player.combat.is_heavy_ready() else "%d/2" % player.combat.hit_combo_count
 	var tech_part = ("   ★ " + _tech_text) if _tech_text != "" else ""
-	status_label.text = "速度: %d (水平 %d)   状态: %s%s   [F1] 调参   [R] 重置\nA/D移动  空格/W跳(轻按小跳/蹬墙刷新冲刺)  Shift冲刺→跳(冲刺跳)→落地瞬间再跳(连跳保速)" % [
-		spd, hspd, state, tech_part
+	status_label.text = "速度: %d   状态: %s   命中连击: %s%s   [F1] 调参   [R] 重置\nA/D移动  S下蹲/速降  空格跳  Shift冲刺  J连斩(命中2下出重斩 / W+J上斩 / S+J下劈弹跳)" % [
+		spd, state, combo_txt, tech_part
 	]
+
+func _spawn_test_dummies() -> void:
+	var configs = [
+		{"pos": Vector2(240, 275), "heavy": false},
+		{"pos": Vector2(430, 150), "heavy": false},
+		{"pos": Vector2(520, 275), "heavy": true},
+		{"pos": Vector2(660, 150), "heavy": false},
+		{"pos": Vector2(880, 95), "heavy": true},
+	]
+	for c in configs:
+		var d = CharacterBody2D.new()
+		d.set_script(DummyScript)
+		d.position = c["pos"]
+		d.is_heavy = c["heavy"]
+		d.collision_layer = 2
+		d.collision_mask = 1
+
+		var h = Node.new()
+		h.name = "HealthComponent"
+		h.set_script(HealthScript)
+		d.add_child(h)
+
+		var col = CollisionShape2D.new()
+		col.name = "CollisionShape2D"
+		var shape = RectangleShape2D.new()
+		shape.size = Vector2(20, 28) if c["heavy"] else Vector2(14, 22)
+		col.shape = shape
+		d.add_child(col)
+
+		add_child(d)
 
 func _build_sandbox_geometry() -> void:
 	var blocks = [
-		Rect2(-40, 300, 1400, 40),   # 地板
-		Rect2(-40, -200, 40, 540),   # 左墙
-		Rect2(1320, -200, 40, 540),  # 右墙
-		Rect2(-40, -200, 1400, 30),  # 天花板
-		# 阶梯平台（测二段跳 & 冲刺跳跨度）
+		Rect2(-40, 300, 1400, 40),
+		Rect2(-40, -200, 40, 540),
+		Rect2(1320, -200, 40, 540),
+		Rect2(-40, -200, 1400, 30),
 		Rect2(180, 230, 120, 14),
 		Rect2(370, 175, 130, 14),
 		Rect2(600, 175, 130, 14),
 		Rect2(830, 120, 150, 14),
-		# 蹬墙跳竖井（左右两根立柱）
 		Rect2(1050, 20, 20, 220),
 		Rect2(1170, 60, 20, 240),
-		# 竖井顶部终点台
 		Rect2(1030, -20, 180, 14),
 	]
 	for b in blocks:

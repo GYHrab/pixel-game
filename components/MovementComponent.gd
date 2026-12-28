@@ -24,6 +24,9 @@ signal landed(impact_speed: float)
 @export var apex_threshold: float = 45.0
 @export var apex_gravity_mult: float = 0.55
 @export var max_fall_speed: float = 560.0
+@export var fast_fall_speed: float = 780.0
+@export var fast_fall_gravity_mult: float = 2.6
+@export var crouch_speed_mult: float = 0.35
 @export var jump_velocity: float = -365.0
 @export var double_jump_velocity: float = -330.0
 
@@ -43,14 +46,18 @@ signal landed(impact_speed: float)
 @export var dash_jump_grace_time: float = 0.09
 @export var bhop_window: float = 0.11
 
-# ===== 输入容错 =====
+# ===== 输入容错与隐形边缘修正 =====
 @export var coyote_time: float = 0.11
 @export var jump_buffer_time: float = 0.12
 @export var dash_buffer_time: float = 0.10
+@export var ledge_assist_px: float = 10.0    # 脚尖差几像素上不去高台时自动无痕踏上
+@export var corner_correct_px: float = 8.0   # 头顶擦到上方平台角时自动滑过去
 
 var body: CharacterBody2D = null
 var facing: float = 1.0
 var is_locked: bool = false
+var is_crouching: bool = false
+var is_fast_falling: bool = false
 
 var _coyote_timer: float = 0.0
 var _jump_buffer_timer: float = 0.0
@@ -82,19 +89,27 @@ func apply_impulse(vec: Vector2) -> void:
 	if body:
 		body.velocity += vec
 
+func refresh_air_mobility() -> void:
+	_can_double_jump = true
+	_can_air_dash = true
+
 func is_overdrive() -> bool:
 	return body != null and abs(body.velocity.x) > max_run_speed * 1.18
 
 func get_state_name() -> String:
 	if _dash_timer > 0.0:
 		return "冲刺中"
+	if is_crouching:
+		return "下蹲"
+	if is_fast_falling:
+		return "快速下降"
 	if body and body.is_on_floor():
 		return "超速滑行" if is_overdrive() else "地面"
 	if body and body.is_on_wall_only():
 		return "贴墙"
 	return "超速滞空" if is_overdrive() else "空中"
 
-func tick(delta: float, input_x: float, jump_pressed: bool, jump_held: bool, dash_pressed: bool) -> void:
+func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jump_held: bool, dash_pressed: bool) -> void:
 	if not body or is_locked:
 		return
 
@@ -156,11 +171,14 @@ func tick(delta: float, input_x: float, jump_pressed: bool, jump_held: bool, das
 			emit_signal("dashed", _dash_dir)
 
 	if _dash_timer > 0.0:
+		is_crouching = on_floor and down_held
+		is_fast_falling = false
 		_dash_timer -= delta
 		body.velocity = _dash_dir * dash_speed
 		_afterimage_timer -= delta
 		if _afterimage_timer <= 0.0:
-			JuiceManager.spawn_afterimage(body.get_parent(), body.global_position, Vector2(14, 22), Color(0.2, 0.9, 1.0), 0.15)
+			var img_sz = Vector2(16, 13) if is_crouching else Vector2(14, 22)
+			JuiceManager.spawn_afterimage(body.get_parent(), body.global_position, img_sz, Color(0.2, 0.9, 1.0), 0.15)
 			_afterimage_timer = 0.025
 
 		# 冲刺中按跳：立刻取消冲刺触发冲刺跳 / 冲刺蹬墙跳
@@ -175,30 +193,42 @@ func tick(delta: float, input_x: float, jump_pressed: bool, jump_held: bool, das
 			body.velocity.x = _dash_dir.x * dash_end_speed
 			_dash_grace_timer = dash_jump_grace_time
 	else:
-		# 1. 重力（非对称 + 顶点微滞空 + 松键小跳）
+		is_crouching = on_floor and down_held
+		is_fast_falling = (not on_floor) and down_held and (not body.is_on_wall_only())
+
+		# 1. 重力（非对称 + 顶点微滞空 + 松键小跳 + 空中 S 快速下降）
 		if not on_floor:
 			if body.is_on_wall_only() and body.velocity.y > 0.0 and input_x != 0.0 and sign(input_x) == -sign(_last_wall_normal.x):
 				body.velocity.y = min(body.velocity.y + gravity * delta, wall_slide_speed)
 			else:
 				var g = gravity
-				if abs(body.velocity.y) < apex_threshold:
+				var cap = max_fall_speed
+				if is_fast_falling:
+					g *= fast_fall_gravity_mult
+					cap = fast_fall_speed
+					if body.velocity.y < 180.0:
+						body.velocity.y = max(body.velocity.y, 180.0)
+				elif abs(body.velocity.y) < apex_threshold:
 					g *= apex_gravity_mult
 				elif body.velocity.y > 0.0:
 					g *= fall_gravity_mult
 				elif not jump_held and body.velocity.y < -80.0:
 					g *= jump_cut_mult
-				body.velocity.y = min(body.velocity.y + g * delta, max_fall_speed)
+				body.velocity.y = min(body.velocity.y + g * delta, cap)
 
-		# 2. 水平速度（急转加速 + 超速动量保留 + B-Hop 期间保护动量）
+		# 2. 水平速度（急转加速 + 超速动量保留；高速下按 S 不踩死刹车，保持低姿态平滑滑过）
 		var eff_input = 0.0 if _wall_lock_timer > 0.0 else input_x
+		var run_cap = max_run_speed * (crouch_speed_mult if is_crouching else 1.0)
 		if eff_input != 0.0:
-			var target = eff_input * max_run_speed
+			var target = eff_input * run_cap
 			var is_turning = body.velocity.x != 0.0 and sign(body.velocity.x) != sign(eff_input)
-			if not is_turning and abs(body.velocity.x) > max_run_speed:
-				# 空中衰减极慢；地面在 B-Hop 窗口内也不立刻吃掉超速
+			if not is_turning and abs(body.velocity.x) > run_cap:
 				var decay = air_drag_over_max
 				if on_floor:
-					decay = 240.0 if _bhop_timer > 0.0 else ground_friction * 0.45
+					if is_crouching:
+						decay = 360.0  # 低姿态保速衰减，Shift+S 不呆滞急刹
+					else:
+						decay = 240.0 if _bhop_timer > 0.0 else ground_friction * 0.45
 				body.velocity.x = move_toward(body.velocity.x, target, decay * delta)
 			else:
 				var accel: float
@@ -210,7 +240,7 @@ func tick(delta: float, input_x: float, jump_pressed: bool, jump_held: bool, das
 				body.velocity.x = move_toward(body.velocity.x, target, accel * delta)
 		else:
 			if on_floor:
-				var fric = 320.0 if _bhop_timer > 0.0 else ground_friction
+				var fric = 360.0 if (is_crouching and abs(body.velocity.x) > max_run_speed * 0.6) else (320.0 if _bhop_timer > 0.0 else ground_friction)
 				body.velocity.x = move_toward(body.velocity.x, 0.0, fric * delta)
 			else:
 				body.velocity.x = move_toward(body.velocity.x, 0.0, 140.0 * delta)
@@ -245,17 +275,72 @@ func tick(delta: float, input_x: float, jump_pressed: bool, jump_held: bool, das
 				_jump_buffer_timer = 0.0
 				emit_signal("jumped", true)
 
-		# 超速状态拖尾残影（给玩家清晰的速度正反馈）
+		# 超速状态或快速下降拖尾残影
 		if is_overdrive():
 			_afterimage_timer -= delta
 			if _afterimage_timer <= 0.0:
 				JuiceManager.spawn_afterimage(body.get_parent(), body.global_position, Vector2(14, 22), Color(1.0, 0.85, 0.25), 0.12)
 				_afterimage_timer = 0.045
+		elif is_fast_falling and body.velocity.y > 420.0:
+			_afterimage_timer -= delta
+			if _afterimage_timer <= 0.0:
+				JuiceManager.spawn_afterimage(body.get_parent(), body.global_position, Vector2(12, 24), Color(0.35, 0.75, 1.0), 0.10)
+				_afterimage_timer = 0.035
 
 	if not on_floor:
 		_pre_land_vx = body.velocity.x
 	_last_y_vel = body.velocity.y
+
+	# 隐形边缘容错：头顶擦边修正 + 高台边缘微抬
+	if not on_floor:
+		_try_corner_correction()
+		_try_ledge_assist(input_x)
+
 	body.move_and_slide()
+
+func _try_corner_correction() -> void:
+	if corner_correct_px <= 0.0 or body.velocity.y >= -30.0:
+		return
+	var xf = body.global_transform
+	if not body.test_move(xf, Vector2(0.0, -3.0)):
+		return
+	var max_step = int(corner_correct_px)
+	for offset in range(2, max_step + 1, 2):
+		for dir in [-1.0, 1.0]:
+			var shifted = xf.translated(Vector2(dir * offset, 0.0))
+			if not body.test_move(xf, Vector2(dir * offset, 0.0)) and not body.test_move(shifted, Vector2(0.0, -4.0)):
+				body.global_position.x += dir * offset
+				return
+
+func _try_ledge_assist(input_x: float) -> void:
+	if ledge_assist_px <= 0.0:
+		return
+	# 仅在朝高台方向移动（或冲刺）且处于跳跃中后段/平飞时生效，避免影响正常蹬墙
+	var move_dir = sign(input_x) if input_x != 0.0 else (sign(body.velocity.x) if abs(body.velocity.x) > 80.0 else 0.0)
+	if move_dir == 0.0:
+		return
+	if body.velocity.y < -190.0 or body.velocity.y > 165.0:
+		return
+
+	var xf = body.global_transform
+	# 确认前方确实撞到了台边
+	if not body.test_move(xf, Vector2(move_dir * 3.0, 0.0)):
+		return
+
+	var max_lift = int(ledge_assist_px)
+	for lift in range(2, max_lift + 1, 2):
+		# 上移 lift 像素不撞顶
+		if body.test_move(xf, Vector2(0.0, -lift)):
+			return
+		var lifted_xf = xf.translated(Vector2(0.0, -lift))
+		# 上移后向前 4 像素畅通（说明确实是高台顶边，而不是高墙）
+		if not body.test_move(lifted_xf, Vector2(move_dir * 4.0, 0.0)):
+			var forward_xf = lifted_xf.translated(Vector2(move_dir * 4.0, 0.0))
+			# 确认前方脚下真有台面可以踩
+			if body.test_move(forward_xf, Vector2(0.0, lift + 3.0)):
+				body.global_position += Vector2(move_dir * 2.0, -lift)
+				body.velocity.y = min(body.velocity.y, 0.0)
+				return
 
 func _execute_dash_jump() -> void:
 	_dash_timer = 0.0

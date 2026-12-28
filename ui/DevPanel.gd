@@ -1,27 +1,40 @@
 extends PanelContainer
 class_name DevPanel
 
-var _target: MovementComponent = null
-var _defaults: Dictionary = {}
-var _sliders: Dictionary = {}
-var _vbox: VBoxContainer = null
+var _movement: MovementComponent = null
+var _combat: CombatComponent = null
+var _defaults: Array = []  # [{target, key, val, control}]
+var _move_box: VBoxContainer = null
+var _combat_box: VBoxContainer = null
 
-const PARAMS = [
+const MOVE_PARAMS = [
 	{"key": "max_run_speed", "label": "最大跑速", "min": 120.0, "max": 420.0, "step": 10.0},
 	{"key": "gravity", "label": "基础重力", "min": 600.0, "max": 1800.0, "step": 50.0},
 	{"key": "fall_gravity_mult", "label": "下落重力倍", "min": 1.0, "max": 2.4, "step": 0.05},
 	{"key": "jump_velocity", "label": "跳跃初速", "min": -550.0, "max": -220.0, "step": 10.0},
-	{"key": "double_jump_velocity", "label": "二段跳初速", "min": -500.0, "max": -200.0, "step": 10.0},
 	{"key": "wall_jump_x", "label": "蹬墙横推", "min": 180.0, "max": 480.0, "step": 10.0},
-	{"key": "wall_jump_y", "label": "蹬墙纵推", "min": -500.0, "max": -220.0, "step": 10.0},
 	{"key": "dash_speed", "label": "冲刺速度", "min": 320.0, "max": 900.0, "step": 20.0},
 	{"key": "dash_cooldown", "label": "冲刺冷却", "min": 0.10, "max": 1.00, "step": 0.04},
 	{"key": "dash_jump_keep_ratio", "label": "冲刺跳保速", "min": 0.50, "max": 1.20, "step": 0.04},
-	{"key": "air_drag_over_max", "label": "超速空阻", "min": 20.0, "max": 400.0, "step": 10.0},
+	{"key": "fast_fall_speed", "label": "快速下降速", "min": 560.0, "max": 1100.0, "step": 20.0},
 ]
 
-func setup(movement: MovementComponent) -> void:
-	_target = movement
+const COMBAT_PARAMS = [
+	{"key": "light_range", "label": "轻斩范围", "min": 32.0, "max": 90.0, "step": 2.0},
+	{"key": "heavy_range", "label": "重斩范围", "min": 44.0, "max": 110.0, "step": 2.0},
+	{"key": "knockback_mult", "label": "击退倍率", "min": 0.2, "max": 2.5, "step": 0.1},
+	{"key": "lunge_speed", "label": "挥刀前冲", "min": 0.0, "max": 260.0, "step": 10.0},
+	{"key": "heavy_magnet_step", "label": "重斩吸附距", "min": 0.0, "max": 60.0, "step": 4.0},
+]
+
+const JUICE_PARAMS = [
+	{"key": "hitstop_mult", "label": "顿帧倍率", "min": 0.0, "max": 2.5, "step": 0.1},
+	{"key": "shake_mult", "label": "震屏倍率", "min": 0.0, "max": 2.5, "step": 0.1},
+]
+
+func setup(movement: MovementComponent, combat: CombatComponent) -> void:
+	_movement = movement
+	_combat = combat
 	visible = false
 	_build_ui()
 
@@ -30,53 +43,114 @@ func _unhandled_input(event: InputEvent) -> void:
 		visible = not visible
 
 func _build_ui() -> void:
-	_vbox = VBoxContainer.new()
-	_vbox.add_theme_constant_override("separation", 2)
-	add_child(_vbox)
+	var root = VBoxContainer.new()
+	root.add_theme_constant_override("separation", 4)
+	add_child(root)
 
+	var header = HBoxContainer.new()
 	var title = Label.new()
-	title.text = "开发者调参面板 (F1 关闭)"
+	title.text = "开发者面板 (F1)"
 	title.add_theme_font_size_override("font_size", 10)
 	title.add_theme_color_override("font_color", Color(0.25, 0.95, 1.0))
-	_vbox.add_child(title)
+	header.add_child(title)
 
-	for p in PARAMS:
-		var key = p["key"]
-		var init_val = _target.get(key)
-		_defaults[key] = init_val
+	var btn_move = Button.new()
+	btn_move.text = "身法"
+	btn_move.focus_mode = Control.FOCUS_NONE
+	btn_move.add_theme_font_size_override("font_size", 9)
 
-		var row = HBoxContainer.new()
-		var lbl = Label.new()
-		lbl.custom_minimum_size = Vector2(96, 0)
-		lbl.add_theme_font_size_override("font_size", 9)
-		lbl.text = "%s: %.2f" % [p["label"], init_val]
+	var btn_combat = Button.new()
+	btn_combat.text = "打击感"
+	btn_combat.focus_mode = Control.FOCUS_NONE
+	btn_combat.add_theme_font_size_override("font_size", 9)
 
-		var slider = HSlider.new()
-		slider.custom_minimum_size = Vector2(115, 0)
-		slider.focus_mode = Control.FOCUS_NONE  # 防止点滑块后按空格误触发
-		slider.min_value = p["min"]
-		slider.max_value = p["max"]
-		slider.step = p["step"]
-		slider.value = init_val
-		slider.value_changed.connect(func(v: float):
-			_target.set(key, v)
-			lbl.text = "%s: %.2f" % [p["label"], v]
-		)
+	header.add_child(btn_move)
+	header.add_child(btn_combat)
+	root.add_child(header)
 
-		row.add_child(lbl)
-		row.add_child(slider)
-		_vbox.add_child(row)
-		_sliders[key] = slider
+	_move_box = VBoxContainer.new()
+	_move_box.add_theme_constant_override("separation", 2)
+	root.add_child(_move_box)
+
+	_combat_box = VBoxContainer.new()
+	_combat_box.add_theme_constant_override("separation", 2)
+	_combat_box.visible = false
+	root.add_child(_combat_box)
+
+	# 默认展示打击感页，方便 2.2 试玩
+	_move_box.visible = false
+	_combat_box.visible = true
+
+	btn_move.pressed.connect(func():
+		_move_box.visible = true
+		_combat_box.visible = false
+	)
+	btn_combat.pressed.connect(func():
+		_move_box.visible = false
+		_combat_box.visible = true
+	)
+
+	for p in MOVE_PARAMS:
+		_add_slider(_move_box, _movement, p)
+
+	for p in JUICE_PARAMS:
+		_add_slider(_combat_box, JuiceManager, p)
+	for p in COMBAT_PARAMS:
+		_add_slider(_combat_box, _combat, p)
+
+	_add_toggle(_combat_box, JuiceManager, "show_damage_numbers", "显示伤害跳字")
+	_add_toggle(_combat_box, JuiceManager, "sfx_enabled", "开启三层打击音效")
 
 	var reset_btn = Button.new()
-	reset_btn.text = "恢复默认参数"
+	reset_btn.text = "恢复全部默认参数"
 	reset_btn.focus_mode = Control.FOCUS_NONE
 	reset_btn.add_theme_font_size_override("font_size", 9)
 	reset_btn.pressed.connect(_reset_defaults)
-	_vbox.add_child(reset_btn)
+	root.add_child(reset_btn)
+
+func _add_slider(parent_box: VBoxContainer, target: Object, p: Dictionary) -> void:
+	var key = p["key"]
+	var init_val = target.get(key)
+	var row = HBoxContainer.new()
+	var lbl = Label.new()
+	lbl.custom_minimum_size = Vector2(92, 0)
+	lbl.add_theme_font_size_override("font_size", 9)
+	lbl.text = "%s: %.2f" % [p["label"], init_val]
+
+	var slider = HSlider.new()
+	slider.custom_minimum_size = Vector2(115, 0)
+	slider.focus_mode = Control.FOCUS_NONE
+	slider.min_value = p["min"]
+	slider.max_value = p["max"]
+	slider.step = p["step"]
+	slider.value = init_val
+	slider.value_changed.connect(func(v: float):
+		target.set(key, v)
+		lbl.text = "%s: %.2f" % [p["label"], v]
+	)
+	row.add_child(lbl)
+	row.add_child(slider)
+	parent_box.add_child(row)
+	_defaults.append({"target": target, "key": key, "val": init_val, "control": slider})
+
+func _add_toggle(parent_box: VBoxContainer, target: Object, key: String, label_text: String) -> void:
+	var init_val = bool(target.get(key))
+	var chk = CheckButton.new()
+	chk.text = label_text
+	chk.focus_mode = Control.FOCUS_NONE
+	chk.add_theme_font_size_override("font_size", 9)
+	chk.button_pressed = init_val
+	chk.toggled.connect(func(on: bool):
+		target.set(key, on)
+	)
+	parent_box.add_child(chk)
+	_defaults.append({"target": target, "key": key, "val": init_val, "control": chk})
 
 func _reset_defaults() -> void:
-	for key in _defaults.keys():
-		_target.set(key, _defaults[key])
-		if _sliders.has(key):
-			_sliders[key].value = _defaults[key]
+	for item in _defaults:
+		item["target"].set(item["key"], item["val"])
+		var ctrl = item["control"]
+		if ctrl is HSlider:
+			ctrl.value = item["val"]
+		elif ctrl is CheckButton:
+			ctrl.button_pressed = item["val"]

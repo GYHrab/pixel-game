@@ -1,9 +1,11 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://scenes/Sandbox.gd" id="1_sandbox"]
 [ext_resource type="Script" path="res://entities/Player.gd" id="2_player"]
 [ext_resource type="Script" path="res://components/MovementComponent.gd" id="3_move"]
 [ext_resource type="Script" path="res://ui/DevPanel.gd" id="4_dev"]
+[ext_resource type="Script" path="res://components/CombatComponent.gd" id="5_combat"]
+[ext_resource type="Script" path="res://vfx/KatanaVfx.gd" id="6_katana_vfx"]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_player"]
 size = Vector2(14, 22)
@@ -31,6 +33,12 @@ shape = SubResource("RectangleShape2D_player")
 [node name="MovementComponent" type="Node" parent="Player"]
 script = ExtResource("3_move")
 
+[node name="CombatComponent" type="Node" parent="Player"]
+script = ExtResource("5_combat")
+
+[node name="KatanaVfx" type="Node" parent="Player/CombatComponent"]
+script = ExtResource("6_katana_vfx")
+
 [node name="Camera2D" type="Camera2D" parent="Player"]
 position_smoothing_enabled = true
 position_smoothing_speed = 9.0
@@ -51,8 +59,8 @@ theme_override_font_sizes/font_size = 10
 text = "Loading..."
 
 [node name="DevPanel" type="PanelContainer" parent="HUD"]
-offset_left = 400.0
+offset_left = 395.0
 offset_top = 46.0
-offset_right = 630.0
-offset_bottom = 340.0
+offset_right = 632.0
+offset_bottom = 320.0
 script = ExtResource("4_dev")

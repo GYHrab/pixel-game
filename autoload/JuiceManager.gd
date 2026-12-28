@@ -2,22 +2,48 @@ extends Node
 
 const VfxNodeScript = preload("res://vfx/VfxNode.gd")
 
+# 全局打击感开关与倍率（可由 F1 开发者面板实时调整）
+var hitstop_mult: float = 1.0
+var shake_mult: float = 1.0
+var show_damage_numbers: bool = false
+var sfx_enabled: bool = true
+
 var _camera: Camera2D = null
 var _shake_strength: float = 0.0
-var _shake_decay: float = 36.0
+var _shake_decay: float = 38.0
 var _hitstop_timer: float = 0.0
+
+# 纯代码合成的分层音效缓存（低频重击 + 中频碎裂 + 高频刀风）
+var _sfx_swing: AudioStreamWAV = null
+var _sfx_hit_light: AudioStreamWAV = null
+var _sfx_hit_heavy: AudioStreamWAV = null
+var _sfx_kill: AudioStreamWAV = null
+var _audio_pool: Array[AudioStreamPlayer] = []
+var _audio_idx: int = 0
+
+func _ready() -> void:
+	_build_procedural_sfx()
+	for i in range(6):
+		var p = AudioStreamPlayer.new()
+		p.volume_db = -8.0
+		add_child(p)
+		_audio_pool.append(p)
 
 func register_camera(cam: Camera2D) -> void:
 	_camera = cam
 
-func hitstop(duration: float, time_scale: float = 0.06) -> void:
-	if duration <= 0.0:
+func hitstop(duration: float, time_scale: float = 0.05) -> void:
+	var eff = duration * hitstop_mult
+	if eff <= 0.001:
 		return
 	Engine.time_scale = time_scale
-	_hitstop_timer = max(_hitstop_timer, duration)
+	_hitstop_timer = max(_hitstop_timer, eff)
 
 func shake(amount: float) -> void:
-	_shake_strength = max(_shake_strength, amount)
+	var eff = amount * shake_mult
+	if eff <= 0.0:
+		return
+	_shake_strength = max(_shake_strength, eff)
 
 func spawn_afterimage(parent: Node, pos: Vector2, size: Vector2, col: Color, duration: float = 0.16) -> void:
 	if not is_instance_valid(parent):
@@ -26,12 +52,53 @@ func spawn_afterimage(parent: Node, pos: Vector2, size: Vector2, col: Color, dur
 	vfx.setup_afterimage(pos, size, col, duration)
 	parent.add_child(vfx)
 
-func spawn_burst(parent: Node, pos: Vector2, dir: Vector2, col: Color, count: int = 8, duration: float = 0.22) -> void:
+func spawn_burst(parent: Node, pos: Vector2, dir: Vector2, col: Color, count: int = 8, duration: float = 0.22, speed_mult: float = 1.0) -> void:
 	if not is_instance_valid(parent):
 		return
 	var vfx = VfxNodeScript.new()
-	vfx.setup_burst(pos, dir, col, count, duration)
+	vfx.setup_burst(pos, dir, col, count, duration, speed_mult)
 	parent.add_child(vfx)
+
+func spawn_shockwave(parent: Node, pos: Vector2, max_r: float, width: float, col: Color, duration: float = 0.18) -> void:
+	if not is_instance_valid(parent):
+		return
+	var vfx = VfxNodeScript.new()
+	vfx.setup_shockwave(pos, max_r, width, col, duration)
+	parent.add_child(vfx)
+
+func spawn_damage_number(parent: Node, pos: Vector2, amount: int, is_heavy: bool) -> void:
+	if not show_damage_numbers or not is_instance_valid(parent):
+		return
+	var vfx = VfxNodeScript.new()
+	var col = Color(1.0, 0.85, 0.25) if is_heavy else Color(1.0, 1.0, 1.0)
+	vfx.setup_floating_text(pos, str(amount), col, 14 if is_heavy else 11, 0.45)
+	parent.add_child(vfx)
+
+func play_swing_sfx(combo_step: int) -> void:
+	if not sfx_enabled or _sfx_swing == null:
+		return
+	var base_pitch = 1.15 if combo_step < 3 else 0.82
+	_play_stream(_sfx_swing, base_pitch + randf_range(-0.08, 0.08), -11.0)
+
+func play_hit_sfx(combo_step: int, is_kill: bool) -> void:
+	if not sfx_enabled:
+		return
+	if is_kill and _sfx_kill != null:
+		_play_stream(_sfx_kill, 1.0 + randf_range(-0.08, 0.08), -5.0)
+	elif combo_step >= 3 and _sfx_hit_heavy != null:
+		_play_stream(_sfx_hit_heavy, 1.0 + randf_range(-0.07, 0.07), -6.0)
+	elif _sfx_hit_light != null:
+		_play_stream(_sfx_hit_light, 1.05 + randf_range(-0.09, 0.09), -8.0)
+
+func _play_stream(stream: AudioStreamWAV, pitch: float, vol_db: float) -> void:
+	if _audio_pool.is_empty():
+		return
+	var p = _audio_pool[_audio_idx]
+	_audio_idx = (_audio_idx + 1) % _audio_pool.size()
+	p.stream = stream
+	p.pitch_scale = pitch
+	p.volume_db = vol_db
+	p.play()
 
 func _process(delta: float) -> void:
 	if _hitstop_timer > 0.0:
@@ -49,3 +116,46 @@ func _process(delta: float) -> void:
 			_shake_strength = move_toward(_shake_strength, 0.0, _shake_decay * delta)
 		else:
 			_camera.offset = Vector2.ZERO
+
+# ===== 纯代码生成分层打击音效（低频重击 + 中频碎裂 + 高频风声） =====
+func _build_procedural_sfx() -> void:
+	_sfx_swing = _make_wav(0.11, func(t: float, dur: float) -> float:
+		var env = sin(PI * (t / dur))
+		return randf_range(-1.0, 1.0) * env * 0.45
+	)
+	_sfx_hit_light = _make_wav(0.12, func(t: float, dur: float) -> float:
+		var env = pow(1.0 - t / dur, 2.2)
+		var low = sin(TAU * lerpf(170.0, 55.0, t / dur) * t) * 0.65
+		var mid = randf_range(-1.0, 1.0) * 0.45
+		return clamp((low + mid) * env, -1.0, 1.0)
+	)
+	_sfx_hit_heavy = _make_wav(0.20, func(t: float, dur: float) -> float:
+		var env = pow(1.0 - t / dur, 1.8)
+		var low = sin(TAU * lerpf(145.0, 38.0, t / dur) * t) * 0.85
+		var crack = randf_range(-1.0, 1.0) * (0.65 if t < 0.05 else 0.25)
+		return clamp((low + crack) * env, -1.0, 1.0)
+	)
+	_sfx_kill = _make_wav(0.26, func(t: float, dur: float) -> float:
+		var env = pow(1.0 - t / dur, 1.6)
+		var low = sin(TAU * lerpf(120.0, 30.0, t / dur) * t) * 0.85
+		var chime = sin(TAU * 680.0 * t) * pow(1.0 - t / dur, 3.5) * 0.35
+		var crack = randf_range(-1.0, 1.0) * 0.45
+		return clamp((low + chime + crack) * env, -1.0, 1.0)
+	)
+
+func _make_wav(duration: float, sample_fn: Callable) -> AudioStreamWAV:
+	var rate = 22050
+	var count = int(rate * duration)
+	var bytes = PackedByteArray()
+	bytes.resize(count * 2)
+	for i in range(count):
+		var t = float(i) / float(rate)
+		var val = int(clamp(sample_fn.call(t, duration), -1.0, 1.0) * 32767.0)
+		bytes[i * 2] = val & 0xFF
+		bytes[i * 2 + 1] = (val >> 8) & 0xFF
+	var wav = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = false
+	wav.data = bytes
+	return wav

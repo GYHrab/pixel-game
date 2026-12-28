@@ -3,12 +3,16 @@ extends CharacterBody2D
 signal tech_triggered(tech_name: String)
 
 @onready var movement: MovementComponent = $MovementComponent
+@onready var combat: CombatComponent = $CombatComponent
 @onready var camera: Camera2D = $Camera2D
+@onready var col_shape: CollisionShape2D = $CollisionShape2D
 
 var body_size: Vector2 = Vector2(14, 22)
 var visual_scale: Vector2 = Vector2.ONE
 var visual_tilt: float = 0.0
 var _cam_lookahead: Vector2 = Vector2.ZERO
+var _swing_flash: float = 0.0
+var _current_aim: Vector2 = Vector2.RIGHT
 
 func _ready() -> void:
 	JuiceManager.register_camera(camera)
@@ -18,26 +22,62 @@ func _ready() -> void:
 	movement.dashed.connect(_on_dashed)
 	movement.dash_jumped.connect(_on_dash_jumped)
 	movement.landed.connect(_on_landed)
+	combat.attack_started.connect(_on_attack_started)
+	combat.pogo_bounced.connect(_on_pogo_bounced)
 
 func _physics_process(delta: float) -> void:
 	var input_x = Input.get_axis("move_left", "move_right")
+	var down_held = Input.is_action_pressed("aim_down")
 	var jump_pressed = Input.is_action_just_pressed("jump")
 	var jump_held = Input.is_action_pressed("jump")
 	var dash_pressed = Input.is_action_just_pressed("dash")
 
-	movement.tick(delta, input_x, jump_pressed, jump_held, dash_pressed)
+	var attack_pressed = Input.is_action_just_pressed("attack")
+	_current_aim = _get_keyboard_aim(input_x)
 
-	# 弹性回正 + 速度前倾姿态
-	visual_scale = visual_scale.lerp(Vector2.ONE, 16.0 * delta)
+	combat.tick(delta, attack_pressed, _current_aim)
+	movement.tick(delta, input_x, down_held, jump_pressed, jump_held, dash_pressed)
+
+	# 同步下蹲碰撞箱高度（脚底紧贴地面）
+	var rect_shape = col_shape.shape as RectangleShape2D
+	if rect_shape:
+		if movement.is_crouching:
+			rect_shape.size = Vector2(14, 13)
+			col_shape.position = Vector2(0, 4.5)
+		else:
+			rect_shape.size = Vector2(14, 22)
+			col_shape.position = Vector2.ZERO
+
+	_swing_flash = max(0.0, _swing_flash - delta)
+	var target_scale = Vector2(1.22, 0.58) if movement.is_crouching else (Vector2(0.84, 1.18) if movement.is_fast_falling else Vector2.ONE)
+	visual_scale = visual_scale.lerp(target_scale, 18.0 * delta)
 	var target_tilt = clamp(velocity.x / 1800.0, -0.22, 0.22)
 	visual_tilt = lerpf(visual_tilt, target_tilt, 18.0 * delta)
 
-	# 镜头顺着速度方向微微前移，高速跑图视野更舒服
 	var target_ahead = Vector2(clamp(velocity.x * 0.14, -55.0, 55.0), clamp(velocity.y * 0.05, -20.0, 25.0))
 	_cam_lookahead = _cam_lookahead.lerp(target_ahead, 6.0 * delta)
 	camera.position = _cam_lookahead
 
 	queue_redraw()
+
+func _get_keyboard_aim(input_x: float) -> Vector2:
+	if Input.is_action_pressed("aim_up"):
+		return Vector2.UP
+	if Input.is_action_pressed("aim_down") and not is_on_floor():
+		return Vector2.DOWN
+	var dir_x = sign(input_x) if input_x != 0.0 else movement.facing
+	return Vector2(dir_x, 0.0)
+
+func _on_attack_started(combo_step: int, _aim: Vector2) -> void:
+	_swing_flash = 0.09
+	visual_scale = Vector2(1.38, 0.72) if combo_step == 3 else Vector2(1.22, 0.84)
+	if combo_step == 3:
+		emit_signal("tech_triggered", "三段重斩!")
+
+func _on_pogo_bounced() -> void:
+	movement.refresh_air_mobility()
+	visual_scale = Vector2(0.72, 1.38)
+	emit_signal("tech_triggered", "下劈弹跳 POGO!")
 
 func _on_jumped(is_double: bool) -> void:
 	visual_scale = Vector2(0.74, 1.32)
@@ -77,11 +117,17 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, visual_tilt, Vector2.ONE)
 	var sz = Vector2(body_size.x * visual_scale.x, body_size.y * visual_scale.y)
 	var top_left = Vector2(-sz.x * 0.5, body_size.y * 0.5 - sz.y)
-	# 白盒主体
+
 	var body_col = Color(0.22, 0.25, 0.36) if movement.is_overdrive() else Color(0.16, 0.19, 0.28)
 	draw_rect(Rect2(top_left, sz), body_col)
-	# 朝向围巾/眼带（超速时泛金光）
+
 	var scarf_col = Color(1.0, 0.85, 0.25) if movement.is_overdrive() else Color(0.2, 0.95, 1.0)
 	var eye_offset = 3.0 * movement.facing
 	draw_rect(Rect2(top_left.x, top_left.y + 5.0, sz.x, 4.0), scarf_col)
 	draw_rect(Rect2(eye_offset - 1.5, top_left.y + 6.0, 3.0, 2.0), Color(1.0, 1.0, 1.0))
+
+	# 指向当前攻击方向的武士刀轮廓（重斩就绪时刀身泛品红光）
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var heavy_glow = combat.is_heavy_ready() or (_swing_flash > 0.0 and combat.combo_step == 3)
+	var blade_col = Color(1.0, 0.35, 0.85) if heavy_glow else Color(0.85, 0.98, 1.0)
+	draw_line(_current_aim * 4.0, _current_aim * (20.0 if heavy_glow else 18.0), blade_col, 2.5 if heavy_glow else 2.0)
