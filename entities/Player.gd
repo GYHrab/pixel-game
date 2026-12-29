@@ -199,12 +199,14 @@ func _physics_process(delta: float) -> void:
 	queue_redraw()
 
 func _get_keyboard_aim(input_x: float) -> Vector2:
+	# 8 方向精准出刀：支持 W+A/D 斜上斩、空中 S+A/D 斜下劈；地面单按 S 保持水平出刀不砍地板
+	var vy = 0.0
 	if Input.is_action_pressed("aim_up"):
-		return Vector2.UP
-	if Input.is_action_pressed("aim_down") and not is_on_floor():
-		return Vector2.DOWN
-	var dir_x = sign(input_x) if input_x != 0.0 else movement.facing
-	return Vector2(dir_x, 0.0)
+		vy = -1.0
+	elif Input.is_action_pressed("aim_down") and not is_on_floor():
+		vy = 1.0
+	var vx = sign(input_x) if input_x != 0.0 else (0.0 if vy != 0.0 else movement.facing)
+	return Vector2(vx, vy).normalized()
 
 func _get_8dir_aim(input_x: float) -> Vector2:
 	var vy = 0.0
@@ -346,7 +348,7 @@ func _on_wall_jumped(normal: Vector2, is_boosted: bool) -> void:
 		emit_signal("tech_triggered", "超速蹬墙 WALL BOOST!")
 
 func _on_dashed(dir: Vector2) -> void:
-	visual_scale = Vector2(1.42, 0.68)
+	visual_scale = Vector2(0.72, 1.42) if abs(dir.y) > abs(dir.x) else Vector2(1.42, 0.68)
 	combat.notify_dashed()
 	JuiceManager.spawn_burst(get_parent(), global_position, -dir, Color(0.2, 0.95, 1.0), 8, 0.2)
 

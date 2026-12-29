@@ -280,16 +280,33 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 		if on_floor or _can_air_dash:
 			if not on_floor:
 				_can_air_dash = false
-			var dx = input_x if input_x != 0.0 else facing
-			_dash_dir = Vector2(dx, 0.0).normalized()
-			facing = sign(dx)
+			is_phase_dash = on_floor and down_held
+			if is_phase_dash:
+				# 地面 Shift+S 保持水平低身无敌瞬身（穿子弹/钻激光/绕后背刺）
+				var px_dir = sign(input_x) if input_x != 0.0 else facing
+				_dash_dir = Vector2(px_dir, 0.0)
+				facing = sign(px_dir)
+			else:
+				# 真·8 方向冲刺（地面支持 W / W+A / W+D / A / D；空中全 8 方向！）
+				var dy = 0.0
+				if up_held:
+					dy = -1.0
+				elif down_held and not on_floor:
+					dy = 1.0
+				var dx = sign(input_x) if input_x != 0.0 else (0.0 if dy != 0.0 else facing)
+				_dash_dir = Vector2(dx, dy).normalized()
+				if dx != 0.0:
+					facing = sign(dx)
+				if dy > 0.1:
+					# 空中向下/斜下冲刺时顺滑穿透青色铁网不卡脚
+					_drop_through_timer = max(_drop_through_timer, 0.18)
+					body.set_collision_mask_value(4, false)
 			_dash_timer = dash_duration
 			_dash_elapsed = 0.0
 			_dash_cd = dash_cooldown
 			_dash_buffer_timer = 0.0
 			_grate_drop_hold = 0.0
 			_afterimage_timer = 0.0
-			is_phase_dash = on_floor and down_held
 			if is_phase_dash:
 				emit_signal("phase_dashed", _dash_dir)
 			else:
@@ -297,18 +314,19 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 
 	if _dash_timer > 0.0:
 		_dash_elapsed += delta
-		# 先按 Shift 再极快补按 S（0.07s 内）：同样丝滑转为低身无敌瞬身，不挑按键先后手！
-		if not is_phase_dash and on_floor and down_held and _dash_elapsed <= 0.075:
+		# 先按 Shift 再极快补按 S（0.075s 内）：水平地面冲刺丝滑转为低身无敌瞬身
+		if not is_phase_dash and on_floor and down_held and abs(_dash_dir.y) < 0.1 and _dash_elapsed <= 0.075:
 			is_phase_dash = true
 			emit_signal("phase_dashed", _dash_dir)
 		is_crouching = is_phase_dash  # 仅 Shift+S 低身瞬身时压低姿态
 		is_fast_falling = false
 		_dash_timer -= delta
-		body.velocity = _dash_dir * dash_speed
-		_try_bash_doors(_dash_dir.x)
+		var eff_dash_spd = dash_speed * (0.86 if _dash_dir.y < -0.1 else 1.0)
+		body.velocity = _dash_dir * eff_dash_spd
+		_try_bash_doors(_dash_dir.x if abs(_dash_dir.x) > 0.1 else facing)
 		_afterimage_timer -= delta
 		if _afterimage_timer <= 0.0:
-			var img_sz = Vector2(18, 12) if is_phase_dash else (Vector2(16, 13) if is_crouching else Vector2(14, 22))
+			var img_sz = Vector2(18, 12) if is_phase_dash else (Vector2(12, 22) if abs(_dash_dir.y) > 0.5 else Vector2(14, 22))
 			var img_col = Color(0.65, 0.35, 1.0) if is_phase_dash else Color(0.2, 0.9, 1.0)
 			JuiceManager.spawn_afterimage(body.get_parent(), body.global_position, img_sz, img_col, 0.17)
 			_afterimage_timer = 0.022 if is_phase_dash else 0.025
@@ -323,11 +341,15 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 				is_phase_dash = false
 				_execute_wall_jump(true)
 		elif _dash_timer <= 0.0:
-			# 冲刺自然结束：下蹲瞬身多给 0.08s 尾部无敌保护，避免尾巴被子弹擦伤
+			# 冲刺自然结束：收敛垂直余速防向上冲过头，下蹲瞬身多给 0.08s 尾部无敌保护
 			if is_phase_dash:
 				_phase_grace_timer = 0.08
 				is_phase_dash = false
 			body.velocity.x = _dash_dir.x * dash_end_speed
+			if _dash_dir.y < -0.1:
+				body.velocity.y = _dash_dir.y * dash_end_speed * 0.72
+			elif _dash_dir.y > 0.1:
+				body.velocity.y = _dash_dir.y * dash_end_speed * 1.05
 			_dash_grace_timer = dash_jump_grace_time
 	else:
 		# 去掉地面原地下蹲，保留空中 S 快速下降
@@ -521,7 +543,8 @@ func _execute_dash_jump() -> void:
 	_jump_buffer_timer = 0.0
 	_coyote_timer = 0.0
 	body.velocity.y = jump_velocity * 0.94
-	body.velocity.x = _dash_dir.x * (dash_speed * dash_jump_keep_ratio)
+	var horiz = sign(_dash_dir.x) if abs(_dash_dir.x) > 0.1 else 0.0
+	body.velocity.x = horiz * (dash_speed * dash_jump_keep_ratio)
 	emit_signal("dash_jumped", _dash_dir)
 
 func _execute_wall_jump(is_boosted: bool) -> void:
