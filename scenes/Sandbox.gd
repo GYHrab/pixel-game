@@ -40,9 +40,10 @@ func _process(delta: float) -> void:
 	var dj_txt = "就绪" if player.movement.get_double_jump_cd() <= 0.0 else "%.1fs" % player.movement.get_double_jump_cd()
 	var i_txt = "就绪" if player.innate_skill.is_ready() else "%.1fs" % player.innate_skill.get_cd_remaining()
 	var k_txt = "0/6空槽" if player.evo_skill == null else ("就绪" if player.evo_skill.is_ready() else "%.1fs" % player.evo_skill.get_cd_remaining())
+	var u_txt = "就绪!" if (player.ultimate and player.ultimate.is_ready()) else ("%d%%" % int(player.ultimate.energy) if player.ultimate else "0%")
 	var tech_part = ("   ★ " + _tech_text) if _tech_text != "" else ""
-	status_label.text = "[000号] HP:%d/%d 速:%d 冲:%s 二跳:%s I本能斩:%s K进化:%s 连:%s%s [F1]\nA/D移 S蹲/速降 Shift+S瞬身 空格跳 点/长按J斩蓄 L弹反 I本能瞬移斩(击杀/弹反-1.5s CD)" % [
-		player.health.hp, player.health.max_hp, spd, dash_txt, dj_txt, i_txt, k_txt, combo_txt, tech_part
+	status_label.text = "[000号] HP:%d/%d 冲:%s I斩:%s U大招:%s K进化:%s 连:%s%s [F1]\nA/D移 S速降 Shift+S瞬身 空格跳 点/长按J斩蓄 L弹反 I瞬移斩 Q切武器 U终极大招(沙盒快充)" % [
+		player.health.hp, player.health.max_hp, dash_txt, i_txt, u_txt, k_txt, combo_txt, tech_part
 	]
 
 func _spawn_test_dummies() -> void:

@@ -47,8 +47,8 @@ func _draw() -> void:
 	var y0 = 12.0
 
 	# 背景暗条（克制半透明，不挡画面）
-	draw_rect(Rect2(x0 - 4, y0 - 4, 178, 42), Color(0.03, 0.04, 0.06, 0.68))
-	draw_line(Vector2(x0 - 4, y0 - 4), Vector2(x0 - 4, y0 + 38), Color(0.95, 0.24, 0.36, 0.9), 2.0)
+	draw_rect(Rect2(x0 - 4, y0 - 4, 184, 52), Color(0.03, 0.04, 0.06, 0.72))
+	draw_line(Vector2(x0 - 4, y0 - 4), Vector2(x0 - 4, y0 + 48), Color(0.95, 0.24, 0.36, 0.9), 2.0)
 
 	# 1a) 分段式绯红血条
 	var hp = _player.health.hp
@@ -78,19 +78,30 @@ func _draw() -> void:
 	draw_rect(Rect2(x0 + 70.0, y0 + 11.0, 64.0, 3.0), Color(0.14, 0.16, 0.22, 0.85))
 	draw_rect(Rect2(x0 + 70.0, y0 + 11.0, 64.0 * skill_ratio, 3.0), Color(0.25, 0.95, 1.0, 0.95 if skill_ratio >= 0.99 else 0.45))
 
+	# 1b+) U 键 100% 过载终极大招能量细条（满额时金白脉冲提示 [U]！）
+	if "ultimate" in _player and _player.ultimate:
+		var ur = _player.ultimate.get_ratio()
+		var u_ready = _player.ultimate.is_ready()
+		var pulse_u = 0.65 + 0.35 * sin(Time.get_ticks_msec() * 0.012)
+		draw_rect(Rect2(x0 + 2.0, y0 + 17.0, 132.0, 4.0), Color(0.12, 0.13, 0.18, 0.90))
+		var u_col = Color(1.0, 0.92, 0.32, 0.85 + 0.15 * pulse_u) if u_ready else Color(0.95, 0.55, 0.22, 0.9)
+		draw_rect(Rect2(x0 + 2.0, y0 + 17.0, 132.0 * ur, 4.0), u_col)
+		var u_txt = "[U]就绪" if u_ready else "%d%%" % int(_player.ultimate.energy)
+		draw_string(font, Vector2(x0 + 138.0, y0 + 22.0), u_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(1.0, 0.94, 0.42, pulse_u) if u_ready else Color(0.70, 0.74, 0.82, 0.78))
+
 	# 1c) 武器徽标 + 6 槽微型指示点
 	var cur_w = _player.combat.get_active_weapon_data()["short_name"]
 	var w_txt = cur_w
 	if _player.combat.has_second_weapon():
 		var off_w = WeaponDB.get_weapon(_player.combat.get_offhand_weapon_id())["short_name"]
 		w_txt += " / Q:" + off_w
-	draw_string(font, Vector2(x0 + 2.0, y0 + 29.0), w_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.92, 0.96, 1.0, 0.95))
+	draw_string(font, Vector2(x0 + 2.0, y0 + 38.0), w_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.92, 0.96, 1.0, 0.95))
 
 	# 6 个极简脊柱插槽方点（空=暗框，赛博=青，血肉=红）
 	if _player.loadout:
 		for i in range(LoadoutComponent.MAX_SLOTS):
 			var px = x0 + 118.0 + float(i) * 8.5
-			var py = y0 + 21.0
+			var py = y0 + 30.0
 			var id = _player.loadout.slots[i]
 			if id == "":
 				draw_rect(Rect2(px, py, 6, 6), Color(0.32, 0.36, 0.44, 0.7), false, 1.0)
@@ -99,9 +110,9 @@ func _draw() -> void:
 				var col = Color(0.28, 0.95, 1.0) if d.get("faction", "") == "cyber" else Color(1.0, 0.32, 0.48)
 				draw_rect(Rect2(px, py, 6, 6), col)
 
-	# 满蓄反击就绪 / 骨刺层数微型提示（仅在触发时闪现）
+	# 满蓄反击就绪微型提示（仅在触发时闪现）
 	if _player.combat.is_counter_ready():
-		draw_string(font, Vector2(x0 + 2.0, y0 + 48.0), "▲ 满蓄反击就绪 [J]", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.90, 0.30))
+		draw_string(font, Vector2(x0 + 2.0, y0 + 58.0), "▲ 满蓄反击就绪 [J]", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.90, 0.30))
 
 	# ===== 2. 右上角极简区域坐标与计数 =====
 	var vw = size.x if size.x > 0 else 640.0

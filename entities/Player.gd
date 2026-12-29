@@ -1,5 +1,7 @@
 extends CharacterBody2D
 
+const ZeroJudgementUltScript = preload("res://skills/ZeroJudgementUlt.gd")
+
 signal tech_triggered(tech_name: String)
 signal player_died()
 
@@ -14,8 +16,9 @@ signal player_died()
 @onready var camera: Camera2D = $Camera2D
 @onready var col_shape: CollisionShape2D = $CollisionShape2D
 
-var evo_skill: SkillBase = null  # K 键进化路线技能插槽（3.4 进化树动态插拔）
-var held_prop: Node2D = null     # E 键拾取的投掷物（《武士零》风格瓶子/飞刃）
+var evo_skill: SkillBase = null      # K 键进化路线技能插槽（3.5b 进化树动态插拔）
+var ultimate: UltimateBase = null    # U 键 100% 过载能量终极大招插槽（零耦合替换）
+var held_prop: Node2D = null         # E 键拾取的投掷物（《武士零》风格瓶子/飞刃）
 
 var body_size: Vector2 = Vector2(14, 22)
 var visual_scale: Vector2 = Vector2.ONE
@@ -58,6 +61,12 @@ func _ready() -> void:
 	health.died.connect(_on_player_died)
 	if innate_skill:
 		innate_skill.skill_cast.connect(_on_skill_cast)
+
+	# 默认装配 000 号终极大招「零号裁决」（U 键满能量释放）
+	ultimate = ZeroJudgementUltScript.new()
+	add_child(ultimate)
+	ultimate.ultimate_ready.connect(func(): emit_signal("tech_triggered", "★ 过载能量 100% — 按 [U] 释放「零号裁决」!"))
+	ultimate.ultimate_started.connect(func(n: String): emit_signal("tech_triggered", n))
 
 func set_evo_skill(new_skill: SkillBase) -> void:
 	if is_instance_valid(evo_skill):
@@ -137,6 +146,24 @@ func _physics_process(delta: float) -> void:
 	var innate_pressed = Input.is_action_just_pressed("skill")
 	var evo_pressed = Input.is_action_just_pressed("evo_skill")
 	var switch_pressed = Input.is_action_just_pressed("switch_weapon")
+	var ult_pressed = Input.is_action_just_pressed("ultimate")
+
+	# U 键终极大招时间轴更新（大招演出期间暂停普通输入，保证无敌演出完整流畅）
+	if ultimate:
+		if sandbox_auto_heal and not ultimate.is_ready() and not ultimate.is_casting:
+			ultimate.add_energy(22.0 * delta)  # 练功沙盒自动快充，方便随时按 U 爽测大招！
+		ultimate.tick(delta)
+		if ultimate.is_casting:
+			queue_redraw()
+			return
+		if ult_pressed:
+			if ultimate.is_ready():
+				combat.cancel_charge()
+				movement.cancel_dash_for_action()
+				ultimate.try_cast({"body": self, "aim": _current_aim})
+				return
+			else:
+				emit_signal("tech_triggered", "过载能量不足 (%d%%)" % int(ultimate.energy))
 
 	# E 键：拾取或投掷场景道具（不与箱子/武器架冲突）
 	if Input.is_action_just_pressed("interact"):
@@ -218,7 +245,11 @@ func _get_8dir_aim(input_x: float) -> Vector2:
 	var vx = sign(input_x) if input_x != 0.0 else (0.0 if vy != 0.0 else movement.facing)
 	return Vector2(vx, vy).normalized()
 
-func _on_attack_hit(_target: Node, _combo_step: int, is_kill: bool) -> void:
+func _on_attack_hit(_target: Node, combo_step: int, is_kill: bool) -> void:
+	if ultimate:
+		ultimate.add_energy(ultimate.heavy_energy_gain if combo_step >= 3 else ultimate.hit_energy_gain)
+		if is_kill:
+			ultimate.add_energy(ultimate.kill_energy_gain)
 	if is_kill:
 		notify_enemy_killed()
 
@@ -266,6 +297,8 @@ func _on_parry_normal(_kind: String, _source: Node) -> void:
 	JuiceManager.spawn_shockwave(get_parent(), global_position, 34.0, 3.5, Color(0.35, 0.95, 1.0), 0.18)
 	JuiceManager.spawn_burst(get_parent(), global_position, _current_aim, Color(0.5, 0.98, 1.0), 10, 0.2)
 	JuiceManager.play_parry_sfx(false)
+	if ultimate:
+		ultimate.add_energy(ultimate.normal_parry_gain)
 	emit_signal("tech_triggered", "普通弹反 GUARD!")
 
 func _on_parry_perfect(_kind: String, _source: Node) -> void:
@@ -288,6 +321,8 @@ func _on_parry_perfect(_kind: String, _source: Node) -> void:
 	JuiceManager.spawn_shockwave(get_parent(), global_position, 56.0, 6.0, Color(1.0, 0.9, 0.25), 0.25)
 	JuiceManager.spawn_burst(get_parent(), global_position, _current_aim, Color(1.0, 0.92, 0.3), 18, 0.3, 1.35)
 	JuiceManager.play_parry_sfx(true)
+	if ultimate:
+		ultimate.add_energy(ultimate.perfect_parry_gain)
 	emit_signal("tech_triggered", "精准弹反 PERFECT! 点J直出满蓄重击!")
 
 func _on_attack_started(combo_step: int, _aim: Vector2) -> void:
@@ -372,6 +407,8 @@ func _on_phase_evaded() -> void:
 	JuiceManager.spawn_shockwave(get_parent(), global_position, 38.0, 3.5, Color(0.75, 0.4, 1.0), 0.18)
 	JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, Color(0.75, 0.5, 1.0), 14, 0.24)
 	JuiceManager.play_phase_sfx()
+	if ultimate:
+		ultimate.add_energy(ultimate.phase_evade_gain)
 	emit_signal("tech_triggered", "极限瞬身 慢放! (冲刺CD-50%)")
 
 func _on_dash_jumped(dir: Vector2) -> void:

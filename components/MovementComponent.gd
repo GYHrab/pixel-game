@@ -37,7 +37,7 @@ signal landed(impact_speed: float)
 @export var double_jump_cooldown: float = 0.75
 
 # ===== 贴墙与蹬墙跳 =====
-@export var wall_slide_speed: float = 75.0
+@export var wall_slide_speed: float = 135.0
 @export var wall_jump_x: float = 310.0
 @export var wall_jump_y: float = -360.0
 @export var wall_coyote_time: float = 0.13
@@ -94,6 +94,9 @@ var _drop_through_timer: float = 0.0  # 下穿青色铁网计时器
 var _grate_drop_hold: float = 0.0     # 铁网上单按 S 的 0.09s 组合键辨别窗（防 Shift+S 误掉）
 var _dash_elapsed: float = 0.0        # 冲刺已持续时间（起手 0.07s 内补按 S 可转低身瞬身）
 var _launch_chase_timer: float = 0.0  # W+J 挑飞命中后的免费「追空高跳」窗口（0.55s 内按空格直达浮空怪高度！）
+var _rope_launch_grace: float = 0.0   # 绳索高速甩跳后的防粘墙保护窗口（0.34s 内绝不粘死在墙上，且加大踏台容错！）
+var _rope_grab_blend: float = 0.0     # 抓绳首 0.07s 平滑吸附手部，消除瞬移闪屏感！
+var _wall_stick_time: float = 0.0     # 贴墙持续时长（需主动贴住 0.08s 才缓慢滑墙，高速擦墙绝不粘住！）
 
 func _ready() -> void:
 	body = get_parent() as CharacterBody2D
@@ -170,64 +173,93 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 	_bhop_timer = max(0.0, _bhop_timer - delta)
 	_rope_regrab_timer = max(0.0, _rope_regrab_timer - delta)
 	_launch_chase_timer = max(0.0, _launch_chase_timer - delta)
+	_rope_launch_grace = max(0.0, _rope_launch_grace - delta)
 
-	# ===== 垂吊钢索摆荡与滑爬模式（人物位置/倾角/甩跳速度完全跟随晃动的钢索！） =====
+	# ===== 垂吊钢索摆荡与滑爬模式（顺摆加速不自刹 + 80%惯性峰值甩跳 + 冲刺可直接抓绳！） =====
 	if is_instance_valid(active_rope):
 		is_crouching = false
 		is_fast_falling = false
 		body.set_collision_mask_value(4, false)
-		# 沿绳身距离上下滑爬
+		# 沿绳身距离上下滑爬（丝滑无跳变）
 		if up_held:
-			_rope_dist -= 195.0 * delta
+			_rope_dist -= 235.0 * delta
 		elif down_held:
-			_rope_dist += 270.0 * delta
-		# A/D 发力荡秋千
+			_rope_dist += 320.0 * delta
+		active_rope.active_dist = _rope_dist
+
+		# A/D 发力荡秋千（顺向猛推、逆向不自刹、静止秒起摆！）
 		if input_x != 0.0:
 			facing = sign(input_x)
-			if active_rope.has_method("bump_sway"):
-				active_rope.bump_sway(input_x * 4.8 * delta)
+			if active_rope.has_method("pump_linear"):
+				active_rope.pump_linear(input_x, _rope_dist, delta)
 
 		# 爬出顶/底端自动脱手
-		if _rope_dist < 8.0 or _rope_dist > active_rope.rope_length + 4.0:
+		if _rope_dist < 12.0 or _rope_dist > active_rope.rope_length + 4.0:
 			var carry_vx = active_rope.get_swing_velocity_x(_rope_dist)
+			if active_rope.has_method("on_player_release"):
+				active_rope.on_player_release(-carry_vx * 0.4)
 			active_rope = null
-			_rope_regrab_timer = 0.22
-			body.velocity = Vector2(carry_vx, -120.0 if _rope_dist < 8.0 else 80.0)
+			_rope_regrab_timer = 0.24
+			_rope_launch_grace = 0.32
+			body.velocity = Vector2(carry_vx, -145.0 if _rope_dist < 12.0 else 70.0)
 			return
 
-		# 将人物平滑贴合到摆动绳索的精确弧线坐标上（避免穿墙）
+		# 首 0.07s 柔和对齐绳身，之后紧锁单摆弧线；撞到侧墙柔和回弹
 		var target_pt: Vector2 = active_rope.get_point_at_dist(_rope_dist)
-		var move_vec = (target_pt - body.global_position) * min(1.0, 26.0 * delta)
-		body.move_and_collide(move_vec)
+		var snap_rate = 1.0
+		if _rope_grab_blend > 0.0:
+			_rope_grab_blend = max(0.0, _rope_grab_blend - delta)
+			snap_rate = min(1.0, delta * 28.0)
+		var move_vec = (target_pt - body.global_position) * snap_rate
+		var hit_col = body.move_and_collide(move_vec)
+		if hit_col != null:
+			var n = hit_col.get_normal()
+			if abs(n.x) > 0.5 and sign(active_rope.sway_vel) != sign(n.x):
+				active_rope.sway_vel = -active_rope.sway_vel * 0.28
 		body.velocity = Vector2(active_rope.get_swing_velocity_x(_rope_dist), 0.0)
 
 		if jump_pressed:
-			# 继承绳索真实切向摆速甩跳出去！
-			var swing_vx = active_rope.get_swing_velocity_x(_rope_dist)
-			if active_rope.has_method("bump_sway"):
-				active_rope.bump_sway(-facing * 1.4)
+			# 继承 80% 真实切向甩速（含高点峰值记忆容错，高点晚按几帧一样帅气飞出去！）
+			var launch_v: Vector2 = active_rope.get_launch_velocity(_rope_dist, input_x, facing)
+			if active_rope.has_method("on_player_release"):
+				active_rope.on_player_release(-facing * 180.0)
 			active_rope = null
 			_rope_regrab_timer = 0.26
+			_rope_launch_grace = 0.34
 			refresh_air_mobility()
-			var base_vx = (input_x if input_x != 0.0 else facing) * max_run_speed * 0.95
-			body.velocity = Vector2(clamp(base_vx + swing_vx * 0.85, -480.0, 480.0), jump_velocity * 1.04)
+			var dir_nudge = (input_x if input_x != 0.0 else facing) * 115.0
+			var out_vx = clamp(launch_v.x + dir_nudge, -525.0, 525.0)
+			var out_vy = clamp(jump_velocity * 0.88 + min(launch_v.y, 0.0), -475.0, -255.0)
+			body.velocity = Vector2(out_vx, out_vy)
 			emit_signal("jumped", false)
 		elif dash_pressed and _dash_cd <= 0.0:
+			# 绳索上直接 8 方向冲刺脱手
+			if active_rope.has_method("on_player_release"):
+				active_rope.on_player_release(-facing * 220.0)
 			active_rope = null
 			_rope_regrab_timer = 0.26
-			_dash_dir = Vector2(input_x if input_x != 0.0 else facing, 0.0).normalized()
+			_rope_launch_grace = 0.34
+			var dy = -1.0 if up_held else (1.0 if down_held else 0.0)
+			var dx = sign(input_x) if input_x != 0.0 else (0.0 if dy != 0.0 else facing)
+			_dash_dir = Vector2(dx, dy).normalized()
+			if dx != 0.0:
+				facing = sign(dx)
 			_dash_timer = dash_duration
 			_dash_cd = dash_cooldown
 			emit_signal("dashed", _dash_dir)
 		return
-	elif up_held and _rope_regrab_timer <= 0.0 and _dash_timer <= 0.0:
+	elif up_held and _rope_regrab_timer <= 0.0 and not is_phase_dash:
+		# 支持冲刺途中按住 W 直接抓绳荡走（丝滑取消冲刺转泰山大摆荡！）
 		for rope in body.get_tree().get_nodes_in_group("ropes"):
 			if is_instance_valid(rope) and rope.has_method("is_point_near") and rope.is_point_near(body.global_position):
+				var incoming_vel = body.velocity
+				if _dash_timer > 0.0:
+					_dash_timer = 0.0
 				active_rope = rope
-				_rope_dist = clamp(body.global_position.distance_to(rope.global_position), 14.0, rope.rope_length - 8.0)
-				if rope.has_method("bump_sway"):
-					# 带着高速冲刺抓绳：立刻把绳子狠狠荡起来！
-					rope.bump_sway(clamp(body.velocity.x / max(_rope_dist, 60.0) * 1.2, -3.2, 3.2))
+				_rope_grab_blend = 0.07
+				_rope_dist = clamp((body.global_position - rope.global_position).length(), 16.0, rope.rope_length - 8.0)
+				if rope.has_method("on_player_grab"):
+					rope.on_player_grab(body.global_position, incoming_vel, _rope_dist)
 				body.velocity = Vector2.ZERO
 				return
 
@@ -270,12 +302,14 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 	else:
 		_coyote_timer = max(0.0, _coyote_timer - delta)
 
-	# 贴墙土狼时间（防止松开方向键那 1 帧吞掉蹬墙跳）
+	# 贴墙土狼时间（防止松开方向键那 1 帧吞掉蹬墙跳）+ 贴墙防粘计时
 	if body.is_on_wall_only():
 		_wall_coyote_timer = wall_coyote_time
 		_last_wall_normal = body.get_wall_normal()
+		_wall_stick_time += delta
 	else:
 		_wall_coyote_timer = max(0.0, _wall_coyote_timer - delta)
+		_wall_stick_time = 0.0
 
 	# 跳跃与冲刺输入缓冲
 	if jump_pressed:
@@ -369,10 +403,19 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 		is_crouching = false
 		is_fast_falling = (not on_floor) and down_held and (not body.is_on_wall_only())
 
-		# 1. 重力（非对称 + 顶点微滞空 + 松键小跳 + 空中 S 快速下降）
+		# 1. 重力（非对称 + 顶点微滞空 + 松键小跳 + 空中 S 快速下降；高速甩跳/擦墙不粘墙！）
 		if not on_floor:
-			if body.is_on_wall_only() and body.velocity.y > 0.0 and input_x != 0.0 and sign(input_x) == -sign(_last_wall_normal.x):
-				body.velocity.y = min(body.velocity.y + gravity * delta, wall_slide_speed)
+			var want_wall_slide = (
+				body.is_on_wall_only()
+				and _rope_launch_grace <= 0.0
+				and _wall_stick_time >= 0.08
+				and body.velocity.y > 40.0
+				and not down_held
+				and input_x != 0.0
+				and sign(input_x) == -sign(_last_wall_normal.x)
+			)
+			if want_wall_slide:
+				body.velocity.y = min(body.velocity.y + gravity * 0.55 * delta, wall_slide_speed)
 			else:
 				var g = gravity
 				var cap = max_fall_speed
@@ -544,7 +587,7 @@ func _try_ledge_assist(input_x: float) -> void:
 	if not body.test_move(xf, Vector2(move_dir * 3.0, 0.0)):
 		return
 
-	var max_lift = int(ledge_assist_px)
+	var max_lift = int(ledge_assist_px + (8.0 if _rope_launch_grace > 0.0 else 0.0))
 	for lift in range(2, max_lift + 1, 2):
 		# 上移 lift 像素不撞顶
 		if body.test_move(xf, Vector2(0.0, -lift)):
