@@ -27,10 +27,23 @@ func _execute(ctx: Dictionary) -> bool:
 	var start_pos: Vector2 = body.global_position
 	var target_pos: Vector2 = start_pos + aim * blink_distance
 
+	# 先检查路径上有没有可破门或高爆罐：瞬移斩直接劈碎/引爆！
+	var exclude_list: Array = [body]
+	for door in body.get_tree().get_nodes_in_group("doors"):
+		if is_instance_valid(door) and door.has_method("smash"):
+			var dist_d = _point_to_segment_dist(door.global_position, start_pos, target_pos)
+			if dist_d <= 30.0:
+				door.smash(aim.x if abs(aim.x) > 0.1 else 1.0)
+				exclude_list.append(door)
+	for barrel in body.get_tree().get_nodes_in_group("barrels"):
+		if is_instance_valid(barrel) and barrel.has_method("detonate") and not barrel.is_exploded:
+			if _point_to_segment_dist(barrel.global_position, start_pos, target_pos) <= 30.0:
+				barrel.detonate()
+
 	# 射线检测防穿墙（贴墙安全停靠）
 	var space = body.get_world_2d().direct_space_state
 	var ray = PhysicsRayQueryParameters2D.create(start_pos, target_pos, 1)
-	ray.exclude = [body]
+	ray.exclude = exclude_list
 	var hit_wall = space.intersect_ray(ray)
 	var end_pos: Vector2 = target_pos
 	if hit_wall:

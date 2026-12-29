@@ -24,6 +24,9 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("restart"):
 		get_tree().reload_current_scene()
 		return
+	if Input.is_action_just_pressed("switch_scene"):
+		get_tree().change_scene_to_file("res://scenes/Level1_Ward.tscn")
+		return
 
 	if _tech_timer > 0.0:
 		_tech_timer = max(0.0, _tech_timer - delta)

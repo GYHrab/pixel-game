@@ -1,6 +1,9 @@
 extends CharacterBody2D
 
 signal tech_triggered(tech_name: String)
+signal player_died()
+
+@export var sandbox_auto_heal: bool = true
 
 @onready var movement: MovementComponent = $MovementComponent
 @onready var combat: CombatComponent = $CombatComponent
@@ -10,7 +13,8 @@ signal tech_triggered(tech_name: String)
 @onready var camera: Camera2D = $Camera2D
 @onready var col_shape: CollisionShape2D = $CollisionShape2D
 
-var evo_skill: SkillBase = null  # K 键进化路线技能插槽（3.2 六槽装备系统动态插拔）
+var evo_skill: SkillBase = null  # K 键进化路线技能插槽（3.4 进化树动态插拔）
+var held_prop: Node2D = null     # E 键拾取的投掷物（《武士零》风格瓶子/飞刃）
 
 var body_size: Vector2 = Vector2(14, 22)
 var visual_scale: Vector2 = Vector2.ONE
@@ -22,8 +26,9 @@ var _current_aim: Vector2 = Vector2.RIGHT
 
 func _ready() -> void:
 	add_to_group("player")
+	set_collision_mask_value(4, true)  # 启用单向穿透平台碰撞层
 	JuiceManager.register_camera(camera)
-	health.max_hp = 5
+	health.max_hp = 15
 	health.reset()
 
 	movement.jumped.connect(_on_jumped)
@@ -39,6 +44,7 @@ func _ready() -> void:
 	combat.pogo_bounced.connect(_on_pogo_bounced)
 	combat.charge_tier_reached.connect(_on_charge_tier_reached)
 	combat.charge_released.connect(_on_charge_released)
+	combat.charge_expired.connect(_on_charge_expired)
 	parry.parry_started.connect(_on_parry_started)
 	parry.parry_normal.connect(_on_parry_normal)
 	parry.parry_perfect.connect(_on_parry_perfect)
@@ -81,15 +87,29 @@ func receive_enemy_hit(amount: int, knockback: Vector2) -> void:
 	emit_signal("tech_triggered", "受击! HP: %d/%d" % [max(health.hp, 0), health.max_hp])
 
 func _on_player_died(_pos: Vector2) -> void:
-	# 练习场自动回满血，不打断手感调试
-	health.reset()
-	_hurt_invuln = 0.8
-	emit_signal("tech_triggered", "练习场自动回满血")
+	if sandbox_auto_heal:
+		# 练习场自动回满血，不打断手感调试
+		health.reset()
+		_hurt_invuln = 0.8
+		emit_signal("tech_triggered", "练习场自动回满血")
+	else:
+		# 正式关卡真实死亡：锁定移动并通知关卡结算
+		movement.set_locked(true)
+		combat.cancel_charge()
+		velocity = Vector2.ZERO
+		visible = false
+		JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, Color(1.0, 0.2, 0.35), 24, 0.45, 1.4)
+		JuiceManager.hitstop(0.14)
+		JuiceManager.shake(10.0)
+		emit_signal("player_died")
 
 func _physics_process(delta: float) -> void:
+	if health.is_dead and not sandbox_auto_heal:
+		return
 	_hurt_invuln = max(0.0, _hurt_invuln - delta)
 
 	var input_x = Input.get_axis("move_left", "move_right")
+	var up_held = Input.is_action_pressed("aim_up")
 	var down_held = Input.is_action_pressed("aim_down")
 	var jump_pressed = Input.is_action_just_pressed("jump")
 	var jump_held = Input.is_action_pressed("jump")
@@ -99,6 +119,10 @@ func _physics_process(delta: float) -> void:
 	var parry_pressed = Input.is_action_just_pressed("parry")
 	var innate_pressed = Input.is_action_just_pressed("skill")
 	var evo_pressed = Input.is_action_just_pressed("evo_skill")
+
+	# E 键：拾取或投掷场景道具（不与终点电梯冲突，若手里有道具直接甩出）
+	if Input.is_action_just_pressed("interact"):
+		_handle_prop_interact(input_x)
 
 	_current_aim = _get_keyboard_aim(input_x)
 
@@ -128,7 +152,7 @@ func _physics_process(delta: float) -> void:
 
 	combat.tick(delta, attack_pressed, attack_held, _current_aim)
 	# 蓄力期间由 MovementComponent 统一限制水平微调与空中缓降
-	movement.tick(delta, input_x, down_held, jump_pressed, jump_held, dash_pressed, combat.is_charging)
+	movement.tick(delta, input_x, up_held, down_held, jump_pressed, jump_held, dash_pressed, combat.is_charging)
 
 	# 同步下蹲碰撞箱高度（脚底紧贴地面）
 	var rect_shape = col_shape.shape as RectangleShape2D
@@ -143,7 +167,7 @@ func _physics_process(delta: float) -> void:
 	_swing_flash = max(0.0, _swing_flash - delta)
 	var target_scale = Vector2(1.22, 0.58) if movement.is_crouching else (Vector2(0.84, 1.18) if movement.is_fast_falling else Vector2.ONE)
 	visual_scale = visual_scale.lerp(target_scale, 18.0 * delta)
-	var target_tilt = clamp(velocity.x / 1800.0, -0.22, 0.22)
+	var target_tilt = -movement.active_rope.sway_angle * 0.9 if is_instance_valid(movement.active_rope) else clamp(velocity.x / 1800.0, -0.22, 0.22)
 	visual_tilt = lerpf(visual_tilt, target_tilt, 18.0 * delta)
 
 	var target_ahead = Vector2(clamp(velocity.x * 0.14, -55.0, 55.0), clamp(velocity.y * 0.05, -20.0, 25.0))
@@ -175,6 +199,26 @@ func _on_attack_hit(_target: Node, _combo_step: int, is_kill: bool) -> void:
 
 func _on_skill_cast(s_name: String) -> void:
 	emit_signal("tech_triggered", "发动 %s!" % s_name)
+
+func _handle_prop_interact(input_x: float) -> void:
+	if is_instance_valid(held_prop):
+		var dir = _get_8dir_aim(input_x)
+		held_prop.throw_from(global_position + dir * 10.0, dir)
+		held_prop = null
+		emit_signal("tech_triggered", "甩出投掷物!")
+		return
+	var best: Node2D = null
+	var best_d: float = 38.0
+	for prop in get_tree().get_nodes_in_group("throwables"):
+		if is_instance_valid(prop) and not prop.is_held and not prop.is_thrown:
+			var d = global_position.distance_to(prop.global_position)
+			if d <= best_d:
+				best_d = d
+				best = prop
+	if best != null:
+		best.pickup()
+		held_prop = best
+		emit_signal("tech_triggered", "拾取 [%s] (再按E投掷)" % best.prop_label)
 
 func _on_parry_started() -> void:
 	visual_scale = Vector2(1.18, 0.9)
@@ -235,6 +279,10 @@ func _on_charge_released(tier: int, is_perfect: bool, _aim: Vector2) -> void:
 	else:
 		emit_signal("tech_triggered", "%d段蓄力斩!" % tier)
 
+func _on_charge_expired() -> void:
+	visual_scale = Vector2(0.9, 1.05)
+	emit_signal("tech_triggered", "蓄力超时消散")
+
 func _on_jumped(is_double: bool) -> void:
 	visual_scale = Vector2(0.74, 1.32)
 	var col = Color(0.4, 0.95, 1.0) if is_double else Color(0.85, 0.92, 1.0)
@@ -263,12 +311,13 @@ func _on_phase_dashed(dir: Vector2) -> void:
 	JuiceManager.spawn_burst(get_parent(), global_position + Vector2(0, 6), -dir, Color(0.7, 0.38, 1.0), 10, 0.22)
 
 func _on_phase_evaded() -> void:
-	JuiceManager.hitstop(0.045)
-	JuiceManager.shake(3.0)
-	JuiceManager.spawn_shockwave(get_parent(), global_position, 32.0, 3.0, Color(0.75, 0.4, 1.0), 0.16)
-	JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, Color(0.75, 0.5, 1.0), 12, 0.22)
+	# Shift+S 极限闪避成功：触发酷炫子弹时间慢放 + 紫色冲击波 + 返还 50% 冲刺 CD！
+	JuiceManager.trigger_slowmo(0.42, 0.28)
+	JuiceManager.shake(3.5)
+	JuiceManager.spawn_shockwave(get_parent(), global_position, 38.0, 3.5, Color(0.75, 0.4, 1.0), 0.18)
+	JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, Color(0.75, 0.5, 1.0), 14, 0.24)
 	JuiceManager.play_phase_sfx()
-	emit_signal("tech_triggered", "极限瞬身 PHASE EVADE! (冲刺CD-50%)")
+	emit_signal("tech_triggered", "极限瞬身 慢放! (冲刺CD-50%)")
 
 func _on_dash_jumped(dir: Vector2) -> void:
 	visual_scale = Vector2(1.45, 0.68)
@@ -321,13 +370,19 @@ func _draw() -> void:
 			draw_arc(Vector2.ZERO, 23.0, 0.0, TAU, 24, Color(1.0, 0.35, 0.88, 0.92), 2.8, false)
 			draw_arc(Vector2.ZERO, 15.0, 0.0, TAU, 20, Color(1.0, 0.8, 0.95, 0.75), 1.8, false)
 		else:
-			# 3段满蓄：耀眼金白爆发辉光 + 外圈脉冲光环（完美窗口额外增亮闪白）
+			# 3段满蓄：耀眼金白爆发辉光 + 外圈脉冲光环（完美窗口额外增亮闪白；临近 2s 超时快闪预警）
 			var perf = combat.is_charge_perfect_window()
-			var glow_a = (0.42 if perf else 0.30) + pulse * 0.12
-			draw_circle(Vector2.ZERO, 24.0 + pulse * 4.0, Color(1.0, 0.94, 0.45, glow_a))
-			draw_circle(Vector2.ZERO, 13.0, Color(1.0, 1.0, 1.0, 0.45 if perf else 0.25))
-			draw_arc(Vector2.ZERO, 28.0 + pulse * 3.0, 0.0, TAU, 28, Color(1.0, 0.95, 0.35, 1.0), 3.6 if perf else 3.0, false)
-			draw_arc(Vector2.ZERO, 18.0, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.95), 2.2, false)
+			var warn_flicker = (not combat.is_charge_expiring_soon()) or (int(Time.get_ticks_msec() / 60) % 2 == 0)
+			if warn_flicker:
+				var glow_a = (0.42 if perf else 0.30) + pulse * 0.12
+				draw_circle(Vector2.ZERO, 24.0 + pulse * 4.0, Color(1.0, 0.94, 0.45, glow_a))
+				draw_circle(Vector2.ZERO, 13.0, Color(1.0, 1.0, 1.0, 0.45 if perf else 0.25))
+				draw_arc(Vector2.ZERO, 28.0 + pulse * 3.0, 0.0, TAU, 28, Color(1.0, 0.95, 0.35, 1.0), 3.6 if perf else 3.0, false)
+				draw_arc(Vector2.ZERO, 18.0, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.95), 2.2, false)
+
+	# 手里拿着投掷物时在身侧显示亮青色小瓶提示
+	if is_instance_valid(held_prop):
+		draw_rect(Rect2(Vector2(-movement.facing * 9.0 - 2.5, -2.0), Vector2(5, 8)), Color(0.35, 1.0, 0.92))
 
 	# 指向当前攻击方向的武士刀轮廓（随蓄力段位越来越亮、越来越长）
 	var blade_col = Color(0.85, 0.98, 1.0)

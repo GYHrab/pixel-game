@@ -5,6 +5,7 @@ const ProjectileScript = preload("res://entities/Projectile.gd")
 
 @export var is_heavy: bool = false
 @export var is_ranged: bool = false
+@export var auto_respawn: bool = true
 @export var respawn_delay: float = 2.0
 
 @onready var health: HealthComponent = $HealthComponent
@@ -27,6 +28,7 @@ const GRAVITY: float = 1100.0
 
 func _ready() -> void:
 	add_to_group("enemies")
+	set_collision_mask_value(4, true)  # 敌人同样可站立在单向钢架平台上
 	spawn_pos = global_position
 	if is_heavy:
 		body_size = Vector2(20, 28)
@@ -71,7 +73,10 @@ func _on_died(_pos: Vector2) -> void:
 	_windup_timer = 0.0
 	_stun_timer = 0.0
 	$CollisionShape2D.set_deferred("disabled", true)
-	_respawn_timer = respawn_delay
+	if auto_respawn:
+		_respawn_timer = respawn_delay
+	else:
+		queue_free()
 
 func _physics_process(delta: float) -> void:
 	if health.is_dead:
@@ -120,18 +125,18 @@ func _physics_process(delta: float) -> void:
 		queue_redraw()
 		return
 
-	# 检测是否触发攻击前摇
+	# 检测是否触发攻击前摇（必须有视线，隔着实墙/紧闭的门不会瞎射）
 	if player != null and _attack_cd <= 0.0:
 		var to_p = player.global_position - global_position
 		var dist = to_p.length()
-		if is_ranged and dist <= 320.0 and dist >= 45.0:
+		if is_ranged and dist <= 320.0 and dist >= 45.0 and _has_line_of_sight(player):
 			_patrol_dir = sign(to_p.x) if abs(to_p.x) > 1.0 else _patrol_dir
 			_aim_dir = Vector2(_patrol_dir, 0.0) if abs(to_p.y) < 34.0 else to_p.normalized()
 			_windup_timer = _windup_duration
 			move_and_slide()
 			queue_redraw()
 			return
-		elif not is_ranged and dist <= 56.0 and abs(to_p.y) <= 36.0:
+		elif not is_ranged and dist <= 56.0 and abs(to_p.y) <= 36.0 and _has_line_of_sight(player):
 			_patrol_dir = sign(to_p.x) if abs(to_p.x) > 1.0 else _patrol_dir
 			_aim_dir = Vector2(_patrol_dir, 0.0)
 			_windup_timer = _windup_duration
@@ -183,6 +188,12 @@ func _fire_attack(player: Node2D) -> void:
 func _get_player() -> Node2D:
 	var list = get_tree().get_nodes_in_group("player")
 	return list[0] if list.size() > 0 else null
+
+func _has_line_of_sight(player: Node2D) -> bool:
+	var space = get_world_2d().direct_space_state
+	var ray = PhysicsRayQueryParameters2D.create(global_position, player.global_position, 1)
+	ray.exclude = [self, player]
+	return space.intersect_ray(ray).is_empty()
 
 func _draw() -> void:
 	if health.is_dead:

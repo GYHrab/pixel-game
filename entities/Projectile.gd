@@ -78,6 +78,13 @@ func _physics_process(delta: float) -> void:
 				queue_free()
 				return
 	else:
+		# 反射后的子弹也能直接引爆高爆罐！
+		for barrel in get_tree().get_nodes_in_group("barrels"):
+			if is_instance_valid(barrel) and barrel.has_method("detonate") and not barrel.is_exploded:
+				if global_position.distance_to(barrel.global_position) <= 18.0 + radius:
+					barrel.detonate()
+					queue_free()
+					return
 		# 反射后的子弹击中敌人
 		for e in get_tree().get_nodes_in_group("enemies"):
 			if not is_instance_valid(e) or not e.has_method("get_health"):

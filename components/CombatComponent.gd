@@ -6,6 +6,7 @@ signal attack_hit(target: Node, combo_step: int, is_kill: bool)
 signal pogo_bounced()
 signal charge_tier_reached(tier: int)
 signal charge_released(tier: int, is_perfect: bool, aim: Vector2)
+signal charge_expired()
 
 # 战斗手感参数（外置供 @export 和 F1 面板实时微调）
 @export var allow_air_combo_charge: bool = true  # 空挥轻击也能攒连击存重斩（可在 F1 面板一键切换对比）
@@ -26,6 +27,7 @@ signal charge_released(tier: int, is_perfect: bool, aim: Vector2)
 @export var charge_hold_delay: float = 0.16      # 按住 J 超过此时间进入蓄力态
 @export var charge_full_time: float = 1.55       # 满 3 段总时长（1段=28%, 2段=62%, 3段=100%）
 @export var charge_perfect_window: float = 0.35  # 刚满 3 段后完美释放正反馈窗口
+@export var charge_max_hold_after_full: float = 2.0  # 蓄满 3 段后超过 2s 不放自动消散
 @export var charge_range: float = 96.0
 @export var charge_lunge_speed: float = 270.0
 @export var charge_cooldown: float = 0.42
@@ -73,6 +75,9 @@ func get_charge_ratio() -> float:
 
 func is_charge_perfect_window() -> bool:
 	return is_charging and charge_tier >= 3 and charge_elapsed <= (charge_full_time + charge_perfect_window)
+
+func is_charge_expiring_soon() -> bool:
+	return is_charging and charge_tier >= 3 and charge_elapsed >= (charge_full_time + charge_max_hold_after_full - 0.6)
 
 func cancel_charge() -> void:
 	is_charging = false
@@ -132,6 +137,12 @@ func tick(delta: float, attack_pressed: bool, attack_held: bool, aim_dir: Vector
 			_charge_spark_timer = 0.0
 		if is_charging:
 			charge_elapsed += delta
+			# 满蓄力后超过 2s 未释放：自动消散取消
+			if charge_elapsed >= charge_full_time + charge_max_hold_after_full:
+				cancel_charge()
+				JuiceManager.spawn_burst(body.get_parent(), body.global_position, Vector2.UP, Color(0.65, 0.7, 0.8), 10, 0.24, 0.7)
+				emit_signal("charge_expired")
+				return
 			var ratio = get_charge_ratio()
 			var new_tier = 0
 			if ratio >= 1.0:
@@ -220,6 +231,22 @@ func _execute_attack(aim_dir: Vector2) -> void:
 
 	var hit_any = false
 	var killed_any = false
+
+	# 挥刀也能顺手劈爆可破门与高爆罐
+	for door in get_tree().get_nodes_in_group("doors"):
+		if is_instance_valid(door) and door.has_method("smash"):
+			var to_d = door.global_position - body.global_position
+			if to_d.length() <= reach + 12.0 and (to_d.length() < 24.0 or to_d.normalized().dot(aim) > 0.1):
+				door.smash(aim.x if abs(aim.x) > 0.1 else sign(to_d.x))
+	for barrel in get_tree().get_nodes_in_group("barrels"):
+		if is_instance_valid(barrel) and barrel.has_method("detonate") and not barrel.is_exploded:
+			var to_b = barrel.global_position - body.global_position
+			if to_b.length() <= reach + 10.0 and (to_b.length() < 22.0 or to_b.normalized().dot(aim) > 0.1):
+				barrel.detonate()
+	for laser in get_tree().get_nodes_in_group("lasers"):
+		if is_instance_valid(laser) and laser.is_active:
+			if laser.get_switch_pos().distance_to(body.global_position) <= reach + 12.0:
+				laser.disable_gate()
 
 	for enemy in get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(enemy) or not enemy.has_method("get_health"):
@@ -313,6 +340,16 @@ func _execute_charge_attack(aim_dir: Vector2, tier: int, is_perfect: bool) -> vo
 
 	var hit_any = false
 	var killed_any = false
+	for door in get_tree().get_nodes_in_group("doors"):
+		if is_instance_valid(door) and door.has_method("smash"):
+			var to_d = door.global_position - body.global_position
+			if to_d.length() <= reach + 16.0 and (to_d.length() < 28.0 or to_d.normalized().dot(aim) > -0.1):
+				door.smash(aim.x if abs(aim.x) > 0.1 else sign(to_d.x))
+	for barrel in get_tree().get_nodes_in_group("barrels"):
+		if is_instance_valid(barrel) and barrel.has_method("detonate") and not barrel.is_exploded:
+			var to_b = barrel.global_position - body.global_position
+			if to_b.length() <= reach + 14.0 and (to_b.length() < 28.0 or to_b.normalized().dot(aim) > -0.1):
+				barrel.detonate()
 	for enemy in get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(enemy) or not enemy.has_method("get_health"):
 			continue

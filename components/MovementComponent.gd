@@ -65,6 +65,9 @@ var is_locked: bool = false
 var is_crouching: bool = false
 var is_fast_falling: bool = false
 var is_phase_dash: bool = false
+var active_rope: Node2D = null  # 当前抓住的垂吊钢索
+var _rope_dist: float = 0.0
+var _rope_regrab_timer: float = 0.0
 
 var _coyote_timer: float = 0.0
 var _jump_buffer_timer: float = 0.0
@@ -87,6 +90,9 @@ var _dash_dir: Vector2 = Vector2.RIGHT
 var _dash_grace_timer: float = 0.0
 var _phase_grace_timer: float = 0.0
 var _afterimage_timer: float = 0.0
+var _drop_through_timer: float = 0.0  # 下穿青色铁网计时器
+var _grate_drop_hold: float = 0.0     # 铁网上单按 S 的 0.09s 组合键辨别窗（防 Shift+S 误掉）
+var _dash_elapsed: float = 0.0        # 冲刺已持续时间（起手 0.07s 内补按 S 可转低身瞬身）
 
 func _ready() -> void:
 	body = get_parent() as CharacterBody2D
@@ -122,12 +128,12 @@ func is_overdrive() -> bool:
 	return body != null and abs(body.velocity.x) > max_run_speed * 1.18
 
 func get_state_name() -> String:
+	if is_instance_valid(active_rope):
+		return "攀爬钢索"
 	if is_phase_dash:
-		return "下蹲瞬身"
+		return "低身瞬身"
 	if _dash_timer > 0.0:
 		return "冲刺中"
-	if is_crouching:
-		return "下蹲"
 	if is_fast_falling:
 		return "快速下降"
 	if body and body.is_on_floor():
@@ -136,7 +142,7 @@ func get_state_name() -> String:
 		return "贴墙"
 	return "超速滞空" if is_overdrive() else "空中"
 
-func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jump_held: bool, dash_pressed: bool, slow_fall: bool = false) -> void:
+func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pressed: bool, jump_held: bool, dash_pressed: bool, slow_fall: bool = false) -> void:
 	if not body or is_locked:
 		return
 
@@ -147,6 +153,87 @@ func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jum
 	_dash_grace_timer = max(0.0, _dash_grace_timer - delta)
 	_phase_grace_timer = max(0.0, _phase_grace_timer - delta)
 	_bhop_timer = max(0.0, _bhop_timer - delta)
+	_rope_regrab_timer = max(0.0, _rope_regrab_timer - delta)
+
+	# ===== 垂吊钢索摆荡与滑爬模式（人物位置/倾角/甩跳速度完全跟随晃动的钢索！） =====
+	if is_instance_valid(active_rope):
+		is_crouching = false
+		is_fast_falling = false
+		body.set_collision_mask_value(4, false)
+		# 沿绳身距离上下滑爬
+		if up_held:
+			_rope_dist -= 195.0 * delta
+		elif down_held:
+			_rope_dist += 270.0 * delta
+		# A/D 发力荡秋千
+		if input_x != 0.0:
+			facing = sign(input_x)
+			if active_rope.has_method("bump_sway"):
+				active_rope.bump_sway(input_x * 4.8 * delta)
+
+		# 爬出顶/底端自动脱手
+		if _rope_dist < 8.0 or _rope_dist > active_rope.rope_length + 4.0:
+			var carry_vx = active_rope.get_swing_velocity_x(_rope_dist)
+			active_rope = null
+			_rope_regrab_timer = 0.22
+			body.velocity = Vector2(carry_vx, -120.0 if _rope_dist < 8.0 else 80.0)
+			return
+
+		# 将人物平滑贴合到摆动绳索的精确弧线坐标上（避免穿墙）
+		var target_pt: Vector2 = active_rope.get_point_at_dist(_rope_dist)
+		var move_vec = (target_pt - body.global_position) * min(1.0, 26.0 * delta)
+		body.move_and_collide(move_vec)
+		body.velocity = Vector2(active_rope.get_swing_velocity_x(_rope_dist), 0.0)
+
+		if jump_pressed:
+			# 继承绳索真实切向摆速甩跳出去！
+			var swing_vx = active_rope.get_swing_velocity_x(_rope_dist)
+			if active_rope.has_method("bump_sway"):
+				active_rope.bump_sway(-facing * 1.4)
+			active_rope = null
+			_rope_regrab_timer = 0.26
+			refresh_air_mobility()
+			var base_vx = (input_x if input_x != 0.0 else facing) * max_run_speed * 0.95
+			body.velocity = Vector2(clamp(base_vx + swing_vx * 0.85, -480.0, 480.0), jump_velocity * 1.04)
+			emit_signal("jumped", false)
+		elif dash_pressed and _dash_cd <= 0.0:
+			active_rope = null
+			_rope_regrab_timer = 0.26
+			_dash_dir = Vector2(input_x if input_x != 0.0 else facing, 0.0).normalized()
+			_dash_timer = dash_duration
+			_dash_cd = dash_cooldown
+			emit_signal("dashed", _dash_dir)
+		return
+	elif up_held and _rope_regrab_timer <= 0.0 and _dash_timer <= 0.0:
+		for rope in body.get_tree().get_nodes_in_group("ropes"):
+			if is_instance_valid(rope) and rope.has_method("is_point_near") and rope.is_point_near(body.global_position):
+				active_rope = rope
+				_rope_dist = clamp(body.global_position.distance_to(rope.global_position), 14.0, rope.rope_length - 8.0)
+				if rope.has_method("bump_sway"):
+					# 带着高速冲刺抓绳：立刻把绳子狠狠荡起来！
+					rope.bump_sway(clamp(body.velocity.x / max(_rope_dist, 60.0) * 1.2, -3.2, 3.2))
+				body.velocity = Vector2.ZERO
+				return
+
+	# 单向青色铁网穿透总控（Layer 4 = bit 8）：
+	# 1) 站在青色铁网上按 S：先等 0.09s 辨别是不是要按 Shift+S 瞬身！没按 Shift 才丝滑下穿，绝不误掉平台！
+	# 2) 空中上升中(velocity.y < -10) -> 关闭碰撞，100% 自由往上穿绝不卡边
+	# 3) 空中按住 S 速降 -> 关闭碰撞，直接一路砸穿多层铁网！
+	if _drop_through_timer > 0.0:
+		_drop_through_timer = max(0.0, _drop_through_timer - delta)
+	var trying_phase = dash_pressed or _dash_buffer_timer > 0.0 or is_phase_dash or _dash_timer > 0.0
+	if body.is_on_floor() and down_held and not trying_phase and _drop_through_timer <= 0.0 and _is_standing_on_oneway():
+		_grate_drop_hold += delta
+		if _grate_drop_hold >= 0.095:
+			_grate_drop_hold = 0.0
+			body.set_collision_mask_value(4, false)
+			_drop_through_timer = 0.24
+			body.global_position.y += 4.0
+			body.velocity.y = 180.0
+	else:
+		_grate_drop_hold = 0.0
+	var allow_grate_solid = (_drop_through_timer <= 0.0) and (body.velocity.y >= -10.0) and not ((not body.is_on_floor()) and down_held and not is_phase_dash)
+	body.set_collision_mask_value(4, allow_grate_solid)
 
 	if input_x != 0.0 and _wall_lock_timer <= 0.0:
 		facing = sign(input_x)
@@ -194,8 +281,10 @@ func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jum
 			_dash_dir = Vector2(dx, 0.0).normalized()
 			facing = sign(dx)
 			_dash_timer = dash_duration
+			_dash_elapsed = 0.0
 			_dash_cd = dash_cooldown
 			_dash_buffer_timer = 0.0
+			_grate_drop_hold = 0.0
 			_afterimage_timer = 0.0
 			is_phase_dash = on_floor and down_held
 			if is_phase_dash:
@@ -204,10 +293,16 @@ func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jum
 				emit_signal("dashed", _dash_dir)
 
 	if _dash_timer > 0.0:
-		is_crouching = is_phase_dash or (on_floor and down_held)
+		_dash_elapsed += delta
+		# 先按 Shift 再极快补按 S（0.07s 内）：同样丝滑转为低身无敌瞬身，不挑按键先后手！
+		if not is_phase_dash and on_floor and down_held and _dash_elapsed <= 0.075:
+			is_phase_dash = true
+			emit_signal("phase_dashed", _dash_dir)
+		is_crouching = is_phase_dash  # 仅 Shift+S 低身瞬身时压低姿态
 		is_fast_falling = false
 		_dash_timer -= delta
 		body.velocity = _dash_dir * dash_speed
+		_try_bash_doors(_dash_dir.x)
 		_afterimage_timer -= delta
 		if _afterimage_timer <= 0.0:
 			var img_sz = Vector2(18, 12) if is_phase_dash else (Vector2(16, 13) if is_crouching else Vector2(14, 22))
@@ -232,7 +327,8 @@ func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jum
 			body.velocity.x = _dash_dir.x * dash_end_speed
 			_dash_grace_timer = dash_jump_grace_time
 	else:
-		is_crouching = on_floor and down_held
+		# 去掉地面原地下蹲，保留空中 S 快速下降
+		is_crouching = false
 		is_fast_falling = (not on_floor) and down_held and (not body.is_on_wall_only())
 
 		# 1. 重力（非对称 + 顶点微滞空 + 松键小跳 + 空中 S 快速下降）
@@ -350,6 +446,27 @@ func tick(delta: float, input_x: float, down_held: bool, jump_pressed: bool, jum
 		_try_ledge_assist(input_x)
 
 	body.move_and_slide()
+
+func _is_standing_on_oneway() -> bool:
+	# 用脚下短射线精确检测：踩着青色铁网(Layer 4)且脚下不是实心水泥地板(Layer 1)
+	var space = body.get_world_2d().direct_space_state
+	var foot_from = body.global_position + Vector2(0.0, 6.0)
+	var foot_to = body.global_position + Vector2(0.0, 18.0)
+	var q_solid = PhysicsRayQueryParameters2D.create(foot_from, foot_to, 1)
+	q_solid.exclude = [body]
+	if not space.intersect_ray(q_solid).is_empty():
+		return false
+	var q_grate = PhysicsRayQueryParameters2D.create(foot_from, foot_to, 8)
+	q_grate.exclude = [body]
+	return not space.intersect_ray(q_grate).is_empty()
+
+func _try_bash_doors(dir_x: float) -> void:
+	for door in body.get_tree().get_nodes_in_group("doors"):
+		if not is_instance_valid(door) or not door.has_method("smash"):
+			continue
+		var rel = door.global_position - body.global_position
+		if abs(rel.x) <= 28.0 and abs(rel.y) <= 46.0:
+			door.smash(dir_x)
 
 func _try_corner_correction() -> void:
 	if corner_correct_px <= 0.0 or body.velocity.y >= -30.0:

@@ -5,6 +5,11 @@ const VfxNodeScript = preload("res://vfx/VfxNode.gd")
 # 全局打击感开关与倍率（可由 F1 开发者面板实时调整）
 var hitstop_mult: float = 1.0
 var shake_mult: float = 1.0
+var camera_zoom: float = 1.48:
+	set(v):
+		camera_zoom = v
+		if is_instance_valid(_camera):
+			_camera.zoom = Vector2(v, v)
 var show_damage_numbers: bool = false
 var sfx_enabled: bool = true
 
@@ -12,6 +17,8 @@ var _camera: Camera2D = null
 var _shake_strength: float = 0.0
 var _shake_decay: float = 38.0
 var _hitstop_timer: float = 0.0
+var _slowmo_timer: float = 0.0
+var _slowmo_scale: float = 0.28
 
 # 纯代码合成的分层音效缓存（低频重击 + 中频碎裂 + 高频刀风 + 金属弹反）
 var _sfx_swing: AudioStreamWAV = null
@@ -24,6 +31,7 @@ var _sfx_phase_evade: AudioStreamWAV = null
 var _sfx_charge_ready: AudioStreamWAV = null
 var _sfx_charge_release: AudioStreamWAV = null
 var _sfx_blink_slash: AudioStreamWAV = null
+var _sfx_door_break: AudioStreamWAV = null
 var _audio_pool: Array[AudioStreamPlayer] = []
 var _audio_idx: int = 0
 
@@ -37,6 +45,8 @@ func _ready() -> void:
 
 func register_camera(cam: Camera2D) -> void:
 	_camera = cam
+	if is_instance_valid(_camera):
+		camera_zoom = _camera.zoom.x
 
 func hitstop(duration: float, time_scale: float = 0.05) -> void:
 	var eff = duration * hitstop_mult
@@ -44,6 +54,12 @@ func hitstop(duration: float, time_scale: float = 0.05) -> void:
 		return
 	Engine.time_scale = time_scale
 	_hitstop_timer = max(_hitstop_timer, eff)
+
+func trigger_slowmo(duration: float = 0.42, scale_val: float = 0.28) -> void:
+	_slowmo_scale = scale_val
+	_slowmo_timer = max(_slowmo_timer, duration)
+	if _hitstop_timer <= 0.0:
+		Engine.time_scale = _slowmo_scale
 
 func shake(amount: float) -> void:
 	var eff = amount * shake_mult
@@ -129,6 +145,11 @@ func play_blink_slash_sfx() -> void:
 		return
 	_play_stream(_sfx_blink_slash, 1.0 + randf_range(-0.05, 0.06), -4.0)
 
+func play_door_break_sfx() -> void:
+	if not sfx_enabled or _sfx_door_break == null:
+		return
+	_play_stream(_sfx_door_break, 1.0 + randf_range(-0.08, 0.08), -4.5)
+
 func _play_stream(stream: AudioStreamWAV, pitch: float, vol_db: float) -> void:
 	if _audio_pool.is_empty():
 		return
@@ -140,11 +161,18 @@ func _play_stream(stream: AudioStreamWAV, pitch: float, vol_db: float) -> void:
 	p.play()
 
 func _process(delta: float) -> void:
+	var real_delta = delta / max(Engine.time_scale, 0.01)
 	if _hitstop_timer > 0.0:
-		var real_delta = delta / max(Engine.time_scale, 0.01)
-		_hitstop_timer -= real_delta
-		if _hitstop_timer <= 0.0:
-			Engine.time_scale = 1.0
+		_hitstop_timer = max(0.0, _hitstop_timer - real_delta)
+	if _slowmo_timer > 0.0:
+		_slowmo_timer = max(0.0, _slowmo_timer - real_delta)
+
+	if _hitstop_timer > 0.0:
+		Engine.time_scale = 0.05
+	elif _slowmo_timer > 0.0:
+		Engine.time_scale = _slowmo_scale
+	elif Engine.time_scale != 1.0:
+		Engine.time_scale = 1.0
 
 	if is_instance_valid(_camera):
 		if _shake_strength > 0.0:
@@ -219,6 +247,12 @@ func _build_procedural_sfx() -> void:
 		var thump = sin(TAU * lerpf(160.0, 42.0, min(t * 9.0, 1.0)) * t) * (0.75 if t < 0.06 else 0.15)
 		var air = randf_range(-1.0, 1.0) * 0.38
 		return clamp((zip_wave + thump + air) * env, -1.0, 1.0)
+	)
+	_sfx_door_break = _make_wav(0.24, func(t: float, dur: float) -> float:
+		var env = pow(1.0 - t / dur, 1.7)
+		var crash = randf_range(-1.0, 1.0) * (0.85 if t < 0.09 else 0.35)
+		var boom = sin(TAU * lerpf(135.0, 34.0, t / dur) * t) * 0.85
+		return clamp((crash + boom) * env, -1.0, 1.0)
 	)
 
 func _make_wav(duration: float, sample_fn: Callable) -> AudioStreamWAV:

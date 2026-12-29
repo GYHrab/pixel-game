@@ -36,6 +36,7 @@ const COMBAT_PARAMS = [
 ]
 
 const JUICE_PARAMS = [
+	{"key": "camera_zoom", "label": "镜头缩放", "min": 1.0, "max": 2.0, "step": 0.05},
 	{"key": "hitstop_mult", "label": "顿帧倍率", "min": 0.0, "max": 2.5, "step": 0.1},
 	{"key": "shake_mult", "label": "震屏倍率", "min": 0.0, "max": 2.5, "step": 0.1},
 ]
