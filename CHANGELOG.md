@@ -33,7 +33,7 @@
 ### 2026-12-29 — 全量连招手感/剪影优化 + 沙盒实机演示视频与手机速览图
 - **挑飞浮空与全套连招优化**（`components/CombatComponent.gd`、`components/MovementComponent.gd`、`entities/TestDummy.gd`、`vfx/KatanaVfx.gd`、`vfx/HammerVfx.gd`）：修复挑飞首帧落地清零 Bug、新增 `0.55s` 免费追空高跳、空中同步滞空连砍与 `S+J` 扣杀砸地；动态绑定鬼泣停顿窗并加金闪提示音；修复黑猴切手技吞层数 Bug；`Shift+J` 窗口放宽至 `0.38s` 并补专属贯穿特效；`Q` 瞬切居合拉回与重锤全重招破盾。
 - **000号与三兵种战术剪影**（`entities/Player.gd`、`entities/TestDummy.gd`）：实装蓝白竖纹病号服、炸毛黑发、飘动腕带、赤脚奔跑，以及刀手/持盾重装/红线狙击手差异化轮廓。
-- **演示视频与预览图**：新增 `demo_sandbox.avi`（9s 1280×720 实机录屏）、`demo_preview/`（5 张连招关键帧 + README 速览页）与 `scenes/SandboxDemo.tscn`。
+- **演示视频与预览图**：新增 `demo_sandbox.avi`（9s 1280×720 含音效原片）、`demo_sandbox.mp4`（2.8 MB 手机兼容视频）、`demo_preview/combo_demo.gif`（2.9 MB 动图直接内嵌 README 自动播放）与 5 张连招关键帧。
 
 ### 2026-12-29 — 统一 8 方向战斗与身法（8 方向出刀 + 8 方向冲刺）
 - **`J` 键攻击升级为 8 方向**（`entities/Player.gd`）：支持 `W+A/D` 45° 斜上斩（带挑飞判定）、空中 `S+A/D` 45° 斜下劈（触发下劈弹跳与登龙波），地面单按 `S` 保持水平出刀不砍地板。

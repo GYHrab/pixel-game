@@ -1,6 +1,9 @@
-# 沙盒连招实机演示（手机速览）
+# 沙盒连招实机演示（手机直接看动图）
 
-- **完整 9 秒实机视频（1280×720, 30fps, 带音效）**：[../demo_sandbox.avi](../demo_sandbox.avi)
+![沙盒连招完整动图](./combo_demo.gif)
+
+- **高清 MP4 下载（2.8 MB, 1280×720, 30fps）**：[../demo_sandbox.mp4](../demo_sandbox.mp4)
+- **原始 AVI（含音效）**：[../demo_sandbox.avi](../demo_sandbox.avi)
 - **可复现录制场景**：`scenes/SandboxDemo.tscn`
 
 ## 关键帧连招预览
