@@ -94,6 +94,10 @@ func _physics_process(delta: float) -> void:
 					JuiceManager.hitstop(0.10 if killed else 0.07)
 					JuiceManager.shake(8.5 if killed else 5.5)
 				JuiceManager.play_hit_sfx(3 if is_perfect_reflected else 1, killed)
+				if killed:
+					for p in get_tree().get_nodes_in_group("player"):
+						if is_instance_valid(p) and p.has_method("notify_enemy_killed"):
+							p.notify_enemy_killed()
 				queue_free()
 				return
 

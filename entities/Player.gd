@@ -6,8 +6,11 @@ signal tech_triggered(tech_name: String)
 @onready var combat: CombatComponent = $CombatComponent
 @onready var parry: ParryComponent = $ParryComponent
 @onready var health: HealthComponent = $HealthComponent
+@onready var innate_skill: SkillBase = $InnateSkill
 @onready var camera: Camera2D = $Camera2D
 @onready var col_shape: CollisionShape2D = $CollisionShape2D
+
+var evo_skill: SkillBase = null  # K 键进化路线技能插槽（3.2 六槽装备系统动态插拔）
 
 var body_size: Vector2 = Vector2(14, 22)
 var visual_scale: Vector2 = Vector2.ONE
@@ -32,6 +35,7 @@ func _ready() -> void:
 	movement.dash_jumped.connect(_on_dash_jumped)
 	movement.landed.connect(_on_landed)
 	combat.attack_started.connect(_on_attack_started)
+	combat.attack_hit.connect(_on_attack_hit)
 	combat.pogo_bounced.connect(_on_pogo_bounced)
 	combat.charge_tier_reached.connect(_on_charge_tier_reached)
 	combat.charge_released.connect(_on_charge_released)
@@ -39,6 +43,22 @@ func _ready() -> void:
 	parry.parry_normal.connect(_on_parry_normal)
 	parry.parry_perfect.connect(_on_parry_perfect)
 	health.died.connect(_on_player_died)
+	if innate_skill:
+		innate_skill.skill_cast.connect(_on_skill_cast)
+
+func set_evo_skill(new_skill: SkillBase) -> void:
+	if is_instance_valid(evo_skill):
+		evo_skill.queue_free()
+	evo_skill = new_skill
+	if evo_skill:
+		add_child(evo_skill)
+		evo_skill.skill_cast.connect(_on_skill_cast)
+
+func notify_enemy_killed() -> void:
+	if innate_skill:
+		innate_skill.on_enemy_killed()
+	if evo_skill:
+		evo_skill.on_enemy_killed()
 
 func try_parry_incoming(kind: String, source: Node) -> String:
 	return parry.evaluate_incoming(kind, source)
@@ -77,16 +97,34 @@ func _physics_process(delta: float) -> void:
 	var attack_pressed = Input.is_action_just_pressed("attack")
 	var attack_held = Input.is_action_pressed("attack")
 	var parry_pressed = Input.is_action_just_pressed("parry")
+	var innate_pressed = Input.is_action_just_pressed("skill")
+	var evo_pressed = Input.is_action_just_pressed("evo_skill")
 
 	_current_aim = _get_keyboard_aim(input_x)
 
-	# 冲刺或弹反随时可取消蓄力（输入响应第一优先）
-	if (dash_pressed or parry_pressed) and combat.is_charging:
+	# 冲刺、弹反或技能随时可取消蓄力（输入响应第一优先）
+	if (dash_pressed or parry_pressed or innate_pressed or evo_pressed) and combat.is_charging:
 		combat.cancel_charge()
 
 	if parry_pressed:
 		parry.try_parry()
 	parry.tick(delta)
+
+	# I 键原生技能 & K 键进化技能
+	if innate_skill:
+		innate_skill.tick(delta)
+		if innate_pressed:
+			var aim8 = _get_8dir_aim(input_x)
+			if innate_skill.try_cast({"body": self, "aim": aim8}):
+				visual_scale = Vector2(1.55, 0.58)
+	if evo_skill:
+		evo_skill.tick(delta)
+		if evo_pressed:
+			var aim8 = _get_8dir_aim(input_x)
+			if evo_skill.try_cast({"body": self, "aim": aim8}):
+				visual_scale = Vector2(1.45, 0.65)
+	elif evo_pressed:
+		emit_signal("tech_triggered", "K 进化技能槽 [0/6 未装配]")
 
 	combat.tick(delta, attack_pressed, attack_held, _current_aim)
 	# 蓄力期间由 MovementComponent 统一限制水平微调与空中缓降
@@ -122,6 +160,22 @@ func _get_keyboard_aim(input_x: float) -> Vector2:
 	var dir_x = sign(input_x) if input_x != 0.0 else movement.facing
 	return Vector2(dir_x, 0.0)
 
+func _get_8dir_aim(input_x: float) -> Vector2:
+	var vy = 0.0
+	if Input.is_action_pressed("aim_up"):
+		vy = -1.0
+	elif Input.is_action_pressed("aim_down"):
+		vy = 1.0
+	var vx = sign(input_x) if input_x != 0.0 else (0.0 if vy != 0.0 else movement.facing)
+	return Vector2(vx, vy).normalized()
+
+func _on_attack_hit(_target: Node, _combo_step: int, is_kill: bool) -> void:
+	if is_kill:
+		notify_enemy_killed()
+
+func _on_skill_cast(s_name: String) -> void:
+	emit_signal("tech_triggered", "发动 %s!" % s_name)
+
 func _on_parry_started() -> void:
 	visual_scale = Vector2(1.18, 0.9)
 
@@ -139,6 +193,10 @@ func _on_parry_perfect(_kind: String, _source: Node) -> void:
 	visual_scale = Vector2(1.48, 0.68)
 	combat.grant_perfect_counter()
 	movement.refresh_air_mobility()
+	if innate_skill:
+		innate_skill.on_perfect_parry()
+	if evo_skill:
+		evo_skill.on_perfect_parry()
 	JuiceManager.hitstop(0.13)
 	JuiceManager.shake(9.5)
 	JuiceManager.spawn_shockwave(get_parent(), global_position, 56.0, 6.0, Color(1.0, 0.9, 0.25), 0.25)

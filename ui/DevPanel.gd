@@ -4,10 +4,12 @@ class_name DevPanel
 var _movement: MovementComponent = null
 var _combat: CombatComponent = null
 var _parry: ParryComponent = null
+var _skill: SkillBase = null
 var _defaults: Array = []
 var _move_box: VBoxContainer = null
 var _combat_box: VBoxContainer = null
 var _parry_box: VBoxContainer = null
+var _skill_box: VBoxContainer = null
 
 const MOVE_PARAMS = [
 	{"key": "max_run_speed", "label": "最大跑速", "min": 120.0, "max": 420.0, "step": 10.0},
@@ -45,10 +47,19 @@ const PARRY_PARAMS = [
 	{"key": "parry_radius", "label": "弹反半径", "min": 24.0, "max": 72.0, "step": 2.0},
 ]
 
-func setup(movement: MovementComponent, combat: CombatComponent, parry: ParryComponent) -> void:
+const SKILL_PARAMS = [
+	{"key": "base_cooldown", "label": "I技能冷却(s)", "min": 1.0, "max": 12.0, "step": 0.5},
+	{"key": "kill_cd_refund", "label": "击杀减CD(s)", "min": 0.0, "max": 5.0, "step": 0.25},
+	{"key": "parry_cd_refund", "label": "弹反减CD(s)", "min": 0.0, "max": 5.0, "step": 0.25},
+	{"key": "blink_distance", "label": "瞬移斩距离", "min": 80.0, "max": 320.0, "step": 10.0},
+	{"key": "exit_speed", "label": "出刀保留速", "min": 80.0, "max": 420.0, "step": 20.0},
+]
+
+func setup(movement: MovementComponent, combat: CombatComponent, parry: ParryComponent, skill: SkillBase) -> void:
 	_movement = movement
 	_combat = combat
 	_parry = parry
+	_skill = skill
 	visible = false
 	_build_ui()
 
@@ -63,7 +74,7 @@ func _build_ui() -> void:
 
 	var header = HBoxContainer.new()
 	var title = Label.new()
-	title.text = "调参(F1)"
+	title.text = "F1"
 	title.add_theme_font_size_override("font_size", 10)
 	title.add_theme_color_override("font_color", Color(0.25, 0.95, 1.0))
 	header.add_child(title)
@@ -71,29 +82,22 @@ func _build_ui() -> void:
 	var btn_move = _make_tab_btn("身法")
 	var btn_combat = _make_tab_btn("打击感")
 	var btn_parry = _make_tab_btn("弹反")
+	var btn_skill = _make_tab_btn("技能")
 	header.add_child(btn_move)
 	header.add_child(btn_combat)
 	header.add_child(btn_parry)
+	header.add_child(btn_skill)
 	root.add_child(header)
 
-	_move_box = VBoxContainer.new()
-	_move_box.add_theme_constant_override("separation", 2)
-	_move_box.visible = false
-	root.add_child(_move_box)
-
-	_combat_box = VBoxContainer.new()
-	_combat_box.add_theme_constant_override("separation", 2)
-	_combat_box.visible = false
-	root.add_child(_combat_box)
-
-	_parry_box = VBoxContainer.new()
-	_parry_box.add_theme_constant_override("separation", 2)
-	_parry_box.visible = true
-	root.add_child(_parry_box)
+	_move_box = _make_box(root, false)
+	_combat_box = _make_box(root, false)
+	_parry_box = _make_box(root, false)
+	_skill_box = _make_box(root, true)
 
 	btn_move.pressed.connect(func(): _show_tab(_move_box))
 	btn_combat.pressed.connect(func(): _show_tab(_combat_box))
 	btn_parry.pressed.connect(func(): _show_tab(_parry_box))
+	btn_skill.pressed.connect(func(): _show_tab(_skill_box))
 
 	for p in MOVE_PARAMS:
 		_add_slider(_move_box, _movement, p)
@@ -108,12 +112,24 @@ func _build_ui() -> void:
 	for p in PARRY_PARAMS:
 		_add_slider(_parry_box, _parry, p)
 
+	if _skill != null:
+		for p in SKILL_PARAMS:
+			if p["key"] in _skill:
+				_add_slider(_skill_box, _skill, p)
+
 	var reset_btn = Button.new()
 	reset_btn.text = "恢复全部默认参数"
 	reset_btn.focus_mode = Control.FOCUS_NONE
 	reset_btn.add_theme_font_size_override("font_size", 9)
 	reset_btn.pressed.connect(_reset_defaults)
 	root.add_child(reset_btn)
+
+func _make_box(parent_node: Node, vis: bool) -> VBoxContainer:
+	var b = VBoxContainer.new()
+	b.add_theme_constant_override("separation", 2)
+	b.visible = vis
+	parent_node.add_child(b)
+	return b
 
 func _make_tab_btn(txt: String) -> Button:
 	var b = Button.new()
@@ -126,6 +142,7 @@ func _show_tab(box: VBoxContainer) -> void:
 	_move_box.visible = (box == _move_box)
 	_combat_box.visible = (box == _combat_box)
 	_parry_box.visible = (box == _parry_box)
+	_skill_box.visible = (box == _skill_box)
 
 func _add_slider(parent_box: VBoxContainer, target: Object, p: Dictionary) -> void:
 	var key = p["key"]

@@ -23,6 +23,7 @@ var _sfx_parry_perfect: AudioStreamWAV = null
 var _sfx_phase_evade: AudioStreamWAV = null
 var _sfx_charge_ready: AudioStreamWAV = null
 var _sfx_charge_release: AudioStreamWAV = null
+var _sfx_blink_slash: AudioStreamWAV = null
 var _audio_pool: Array[AudioStreamPlayer] = []
 var _audio_idx: int = 0
 
@@ -123,6 +124,11 @@ func play_charge_release_sfx(tier: int, is_perfect: bool) -> void:
 	var vol = -3.5 if is_perfect else (-8.5 + float(tier) * 1.5)
 	_play_stream(_sfx_charge_release, p, vol)
 
+func play_blink_slash_sfx() -> void:
+	if not sfx_enabled or _sfx_blink_slash == null:
+		return
+	_play_stream(_sfx_blink_slash, 1.0 + randf_range(-0.05, 0.06), -4.0)
+
 func _play_stream(stream: AudioStreamWAV, pitch: float, vol_db: float) -> void:
 	if _audio_pool.is_empty():
 		return
@@ -205,6 +211,14 @@ func _build_procedural_sfx() -> void:
 		var slash = randf_range(-1.0, 1.0) * (0.65 if t < 0.08 else 0.2)
 		var ring = sin(TAU * 920.0 * t) * pow(1.0 - t / dur, 3.0) * 0.35
 		return clamp((boom + slash + ring) * env, -1.0, 1.0)
+	)
+	_sfx_blink_slash = _make_wav(0.24, func(t: float, dur: float) -> float:
+		var env = pow(1.0 - t / dur, 1.5)
+		# 高速拔刀空间撕裂音：高频利刃拉啸 + 低频瞬闪爆音
+		var zip_wave = sin(TAU * lerpf(1850.0, 420.0, t / dur) * t) * 0.52
+		var thump = sin(TAU * lerpf(160.0, 42.0, min(t * 9.0, 1.0)) * t) * (0.75 if t < 0.06 else 0.15)
+		var air = randf_range(-1.0, 1.0) * 0.38
+		return clamp((zip_wave + thump + air) * env, -1.0, 1.0)
 	)
 
 func _make_wav(duration: float, sample_fn: Callable) -> AudioStreamWAV:

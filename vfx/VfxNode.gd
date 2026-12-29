@@ -25,6 +25,10 @@ var float_text: String = ""
 var float_vel: Vector2 = Vector2(0, -55)
 var float_size: int = 12
 
+# 瞬移斩击线参数
+var line_start: Vector2 = Vector2.ZERO
+var line_end: Vector2 = Vector2.ZERO
+
 func setup_afterimage(pos: Vector2, size: Vector2, col: Color, duration: float = 0.16) -> void:
 	kind = "afterimage"
 	global_position = pos
@@ -72,6 +76,16 @@ func setup_shockwave(pos: Vector2, max_r: float, width: float, col: Color, durat
 	life = duration
 	max_life = duration
 	z_index = 4
+
+func setup_blink_line(from_pos: Vector2, to_pos: Vector2, col: Color, duration: float = 0.32) -> void:
+	kind = "blink_line"
+	global_position = Vector2.ZERO
+	line_start = from_pos
+	line_end = to_pos
+	color = col
+	life = duration
+	max_life = duration
+	z_index = 8
 
 func setup_floating_text(pos: Vector2, text_str: String, col: Color, size_px: int = 12, duration: float = 0.45) -> void:
 	kind = "text"
@@ -130,6 +144,11 @@ func _draw() -> void:
 		c.a = t * 0.85
 		var r = lerpf(6.0, ring_max_radius, 1.0 - pow(t, 2.0))
 		draw_arc(Vector2.ZERO, r, 0.0, TAU, 24, c, max(1.0, ring_width * t), false)
+	elif kind == "blink_line":
+		var c = color
+		c.a = t
+		draw_line(line_start, line_end, c, 12.0 * t + 1.5)
+		draw_line(line_start, line_end, Color(1.0, 1.0, 1.0, t), 4.5 * t + 1.0)
 	elif kind == "text":
 		var font = ThemeDB.fallback_font
 		if font:

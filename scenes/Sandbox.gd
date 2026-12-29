@@ -13,7 +13,7 @@ var _tech_timer: float = 0.0
 func _ready() -> void:
 	_build_sandbox_geometry()
 	_spawn_test_dummies()
-	dev_panel.setup(player.movement, player.combat, player.parry)
+	dev_panel.setup(player.movement, player.combat, player.parry, player.innate_skill)
 	player.tech_triggered.connect(_on_tech_triggered)
 
 func _on_tech_triggered(tech_name: String) -> void:
@@ -31,13 +31,14 @@ func _process(delta: float) -> void:
 			_tech_text = ""
 
 	var spd = int(player.velocity.length())
-	var state = player.movement.get_state_name()
-	var combo_txt = "满蓄反击就绪!" if player.combat.is_counter_ready() else ("第3段高伤!" if player.combat.is_heavy_ready() else "%d/2" % player.combat.hit_combo_count)
+	var combo_txt = "满蓄反击!" if player.combat.is_counter_ready() else ("第3段!" if player.combat.is_heavy_ready() else "%d/2" % player.combat.hit_combo_count)
 	var dash_txt = "就绪" if player.movement.get_dash_cd() <= 0.0 else "%.1fs" % player.movement.get_dash_cd()
 	var dj_txt = "就绪" if player.movement.get_double_jump_cd() <= 0.0 else "%.1fs" % player.movement.get_double_jump_cd()
+	var i_txt = "就绪" if player.innate_skill.is_ready() else "%.1fs" % player.innate_skill.get_cd_remaining()
+	var k_txt = "0/6空槽" if player.evo_skill == null else ("就绪" if player.evo_skill.is_ready() else "%.1fs" % player.evo_skill.get_cd_remaining())
 	var tech_part = ("   ★ " + _tech_text) if _tech_text != "" else ""
-	status_label.text = "HP:%d/%d  速:%d  冲刺:%s  二段跳:%s  连击:%s%s  [F1]调参\nA/D移  S蹲/速降  Shift+S瞬身穿弹  空格跳  点J连斩 / 长按J三段蓄力(青→品红→金白)  L弹反" % [
-		player.health.hp, player.health.max_hp, spd, dash_txt, dj_txt, combo_txt, tech_part
+	status_label.text = "[000号] HP:%d/%d 速:%d 冲:%s 二跳:%s I本能斩:%s K进化:%s 连:%s%s [F1]\nA/D移 S蹲/速降 Shift+S瞬身 空格跳 点/长按J斩蓄 L弹反 I本能瞬移斩(击杀/弹反-1.5s CD)" % [
+		player.health.hp, player.health.max_hp, spd, dash_txt, dj_txt, i_txt, k_txt, combo_txt, tech_part
 	]
 
 func _spawn_test_dummies() -> void:
