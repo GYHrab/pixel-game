@@ -10,3 +10,9 @@ func play_hit(_parent: Node, _hit_pos: Vector2, _aim: Vector2, _combo_step: int,
 
 func play_charge_release(_parent: Node, _origin: Vector2, _aim: Vector2, _tier: int, _is_perfect: bool) -> void:
 	pass
+
+func play_pause_combo(_parent: Node, _origin: Vector2, _aim: Vector2) -> void:
+	pass
+
+func play_switch_entry(_parent: Node, _origin: Vector2, _aim: Vector2, _is_air: bool) -> void:
+	pass

@@ -43,6 +43,8 @@ func has_item(id: String) -> bool:
 func equip_item(item_id: String, replace_index: int = -1) -> bool:
 	if EquipmentDB.get_item(item_id).is_empty():
 		return false
+	if slots.has(item_id):
+		return false
 	var idx = replace_index
 	if idx < 0:
 		for i in range(MAX_SLOTS):
@@ -55,11 +57,31 @@ func equip_item(item_id: String, replace_index: int = -1) -> bool:
 	_recalculate()
 	if not _equipped_ever:
 		_equipped_ever = true
-		emit_signal("first_equip_quote", "000号：「这具身体……好像用过这个。」")
+		var meta = RunState.get_character_meta()
+		emit_signal("first_equip_quote", meta.get("first_equip", "000号：「这具身体……好像用过这个。」"))
 	emit_signal("loadout_changed")
 	return true
 
-func _recalculate() -> void:
+func unequip_slot(slot_index: int) -> bool:
+	if slot_index < 0 or slot_index >= MAX_SLOTS:
+		return false
+	if slots[slot_index] == "":
+		return false
+	slots[slot_index] = ""
+	_recalculate()
+	emit_signal("loadout_changed")
+	return true
+
+func export_slots() -> Array[String]:
+	return slots.duplicate()
+
+func load_slots(new_slots: Array[String], suppress_signals: bool = true) -> void:
+	for i in range(MAX_SLOTS):
+		slots[i] = new_slots[i] if i < new_slots.size() else ""
+	_recalculate(suppress_signals)
+	emit_signal("loadout_changed")
+
+func _recalculate(suppress_synergy_toast: bool = false) -> void:
 	var prev_cyber_syn = (cyber_count >= 2)
 	var prev_flesh_syn = (flesh_count >= 2)
 	var prev_blackout = has_combo_blackout
@@ -90,12 +112,13 @@ func _recalculate() -> void:
 		else:
 			parent_p.health.hp = min(parent_p.health.hp, new_max)
 
-	if cyber_count >= 2 and not prev_cyber_syn:
-		emit_signal("synergy_triggered", "【赛博共振 2/6】冲刺与技能冷却速度 +25%!")
-	elif flesh_count >= 2 and not prev_flesh_syn:
-		emit_signal("synergy_triggered", "【血肉共振 2/6】血上限+3、蓄力范围 +20%!")
-	elif has_combo_blackout and not prev_blackout:
-		emit_signal("synergy_triggered", "【跨系联动·断电反杀】慢放出刀满骨刺炸团!")
+	if not suppress_synergy_toast:
+		if cyber_count >= 2 and not prev_cyber_syn:
+			emit_signal("synergy_triggered", "【赛博共振 2/6】冲刺与技能冷却速度 +25%!")
+		elif flesh_count >= 2 and not prev_flesh_syn:
+			emit_signal("synergy_triggered", "【血肉共振 2/6】血上限+3、蓄力范围 +20%!")
+		elif has_combo_blackout and not prev_blackout:
+			emit_signal("synergy_triggered", "【跨系联动·断电反杀】慢放出刀满骨刺炸团!")
 
 # ===== 纯查询与事件接口（供各模块零耦合调用） =====
 

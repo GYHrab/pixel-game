@@ -1,0 +1,57 @@
+extends WeaponVfxBase
+class_name HammerVfx
+
+const VfxNodeScript = preload("res://vfx/VfxNode.gd")
+
+@export var swing_color: Color = Color(1.0, 0.56, 0.18, 1.0)
+@export var heavy_color: Color = Color(1.0, 0.28, 0.15, 1.0)
+@export var spark_color: Color = Color(1.0, 0.88, 0.32, 1.0)
+
+func play_swing(parent: Node, origin: Vector2, aim: Vector2, combo_step: int) -> void:
+	if not is_instance_valid(parent):
+		return
+	var arc = VfxNodeScript.new()
+	var offset_pos = origin + aim * (18.0 if combo_step < 3 else 24.0)
+	if combo_step < 3:
+		arc.setup_slash_arc(offset_pos, aim.angle(), 54.0, 1.35, 14.0, swing_color, 1.0 if combo_step == 1 else -1.0, 0.18)
+	else:
+		arc.setup_slash_arc(offset_pos, aim.angle(), 70.0, 1.6, 20.0, heavy_color, 1.0, 0.24)
+		JuiceManager.spawn_shockwave(parent, offset_pos, 56.0, 5.5, swing_color, 0.22)
+	parent.add_child(arc)
+
+func play_hit(parent: Node, hit_pos: Vector2, aim: Vector2, combo_step: int, is_kill: bool) -> void:
+	if not is_instance_valid(parent):
+		return
+	JuiceManager.spawn_burst(parent, hit_pos, aim, spark_color, 18 if (is_kill or combo_step >= 3) else 12, 0.30, 1.35)
+	if is_kill or combo_step >= 3:
+		JuiceManager.spawn_shockwave(parent, hit_pos, 54.0, 5.5, heavy_color, 0.24)
+
+func play_charge_release(parent: Node, origin: Vector2, aim: Vector2, tier: int, is_perfect: bool) -> void:
+	if not is_instance_valid(parent):
+		return
+	var offset_pos = origin + aim * 26.0
+	var col = Color(1.0, 0.94, 0.4) if is_perfect else (heavy_color if tier >= 2 else swing_color)
+	var outer = VfxNodeScript.new()
+	outer.setup_slash_arc(offset_pos, aim.angle(), 68.0 + float(tier) * 14.0, 1.75, 18.0 + float(tier) * 4.0, col, 1.0, 0.32)
+	parent.add_child(outer)
+	JuiceManager.spawn_shockwave(parent, offset_pos, 64.0 + float(tier) * 20.0, 7.5, col, 0.32)
+	JuiceManager.spawn_burst(parent, offset_pos, aim, col, 24 + tier * 4, 0.38, 1.55)
+
+func play_pause_combo(parent: Node, origin: Vector2, aim: Vector2) -> void:
+	# 重锤节奏派生「三连地震波」：沿地面递进 3 圈熔岩冲击波！
+	if not is_instance_valid(parent):
+		return
+	var dir_x = sign(aim.x) if abs(aim.x) > 0.1 else 1.0
+	for i in range(3):
+		var p = origin + Vector2(dir_x * (46.0 + float(i) * 58.0), 8.0)
+		JuiceManager.spawn_shockwave(parent, p, 42.0 + float(i) * 8.0, 5.5, heavy_color, 0.24 + float(i) * 0.06)
+		JuiceManager.spawn_burst(parent, p, Vector2.UP, spark_color, 10, 0.28, 1.2)
+
+func play_switch_entry(parent: Node, origin: Vector2, _aim: Vector2, is_air: bool) -> void:
+	# 瞬切重锤「陨星砸地」：超大范围熔岩双冲击波 + 碎石爆发！
+	if not is_instance_valid(parent):
+		return
+	var r = 130.0 if is_air else 82.0
+	JuiceManager.spawn_shockwave(parent, origin + Vector2(0, 8), r, 8.0, heavy_color, 0.32)
+	JuiceManager.spawn_shockwave(parent, origin + Vector2(0, 8), r * 0.65, 5.0, spark_color, 0.24)
+	JuiceManager.spawn_burst(parent, origin + Vector2(0, 8), Vector2.UP, spark_color, 26, 0.38, 1.5)

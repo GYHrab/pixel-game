@@ -13,6 +13,7 @@ var _tech_timer: float = 0.0
 func _ready() -> void:
 	_build_sandbox_geometry()
 	_spawn_test_dummies()
+	player.combat.add_weapon("hammer")  # 练功沙盒默认双持断刃 + 重型拆解锤，随时按 Q 练搓招！
 	dev_panel.setup(player.movement, player.combat, player.parry, player.innate_skill)
 	player.tech_triggered.connect(_on_tech_triggered)
 

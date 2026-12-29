@@ -29,10 +29,10 @@ func _ready() -> void:
 	add_to_group("player")
 	set_collision_mask_value(4, true)  # 启用单向穿透平台碰撞层
 	JuiceManager.register_camera(camera)
-	health.max_hp = 15
+	health.max_hp = 8
 	health.reset()
 	if loadout:
-		loadout.set_base_max_hp(15)
+		loadout.set_base_max_hp(8)
 		loadout.first_equip_quote.connect(func(q: String): emit_signal("tech_triggered", q))
 		loadout.synergy_triggered.connect(func(s: String): emit_signal("tech_triggered", s))
 
@@ -50,6 +50,8 @@ func _ready() -> void:
 	combat.charge_tier_reached.connect(_on_charge_tier_reached)
 	combat.charge_released.connect(_on_charge_released)
 	combat.charge_expired.connect(_on_charge_expired)
+	combat.combo_tech_triggered.connect(func(txt: String): emit_signal("tech_triggered", txt))
+	combat.weapon_switched.connect(_on_weapon_switched)
 	parry.parry_started.connect(_on_parry_started)
 	parry.parry_normal.connect(_on_parry_normal)
 	parry.parry_perfect.connect(_on_parry_perfect)
@@ -134,16 +136,20 @@ func _physics_process(delta: float) -> void:
 	var parry_pressed = Input.is_action_just_pressed("parry")
 	var innate_pressed = Input.is_action_just_pressed("skill")
 	var evo_pressed = Input.is_action_just_pressed("evo_skill")
+	var switch_pressed = Input.is_action_just_pressed("switch_weapon")
 
-	# E 键：拾取或投掷场景道具（不与终点电梯冲突，若手里有道具直接甩出）
+	# E 键：拾取或投掷场景道具（不与箱子/武器架冲突）
 	if Input.is_action_just_pressed("interact"):
 		_handle_prop_interact(input_x)
 
 	_current_aim = _get_keyboard_aim(input_x)
 
-	# 冲刺、弹反或技能随时可取消蓄力（输入响应第一优先）
-	if (dash_pressed or parry_pressed or innate_pressed or evo_pressed) and combat.is_charging:
+	# 冲刺、弹反、技能或切武器随时可取消蓄力
+	if (dash_pressed or parry_pressed or innate_pressed or evo_pressed or switch_pressed) and combat.is_charging:
 		combat.cancel_charge()
+
+	if switch_pressed:
+		combat.try_switch_weapon(_current_aim)
 
 	if parry_pressed:
 		parry.try_parry()
@@ -217,9 +223,12 @@ func _on_skill_cast(s_name: String) -> void:
 	emit_signal("tech_triggered", "发动 %s!" % s_name)
 
 func _handle_prop_interact(input_x: float) -> void:
-	# 站在未开启的插件箱旁按 E 时优先开箱，不误甩手里的投掷瓶
+	# 站在未开启的插件箱或武器架旁按 E 时优先交互，不误甩手里的投掷瓶
 	for ch in get_tree().get_nodes_in_group("chests"):
 		if is_instance_valid(ch) and ch.has_method("can_open") and ch.can_open(global_position):
+			return
+	for wr in get_tree().get_nodes_in_group("weapon_racks"):
+		if is_instance_valid(wr) and wr.has_method("can_take") and wr.can_take(global_position):
 			return
 	if is_instance_valid(held_prop):
 		var dir = _get_8dir_aim(input_x)
@@ -338,11 +347,19 @@ func _on_wall_jumped(normal: Vector2, is_boosted: bool) -> void:
 
 func _on_dashed(dir: Vector2) -> void:
 	visual_scale = Vector2(1.42, 0.68)
+	combat.notify_dashed()
 	JuiceManager.spawn_burst(get_parent(), global_position, -dir, Color(0.2, 0.95, 1.0), 8, 0.2)
 
 func _on_phase_dashed(dir: Vector2) -> void:
 	visual_scale = Vector2(1.55, 0.52)
+	combat.notify_dashed()
 	JuiceManager.spawn_burst(get_parent(), global_position + Vector2(0, 6), -dir, Color(0.7, 0.38, 1.0), 10, 0.22)
+
+func _on_weapon_switched(weapon_id: String, is_cancel_entry: bool) -> void:
+	visual_scale = Vector2(1.3, 0.8)
+	if not is_cancel_entry:
+		var w = WeaponDB.get_weapon(weapon_id)
+		emit_signal("tech_triggered", "切换武器 [%s]" % w["name"])
 
 func _on_phase_evaded() -> void:
 	# Shift+S 极限闪避成功：触发酷炫子弹时间慢放（超频反应眼延长至 0.85s）+ 紫色冲击波 + 返还 50% 冲刺 CD！
@@ -423,32 +440,44 @@ func _draw() -> void:
 	if is_instance_valid(held_prop):
 		draw_rect(Rect2(Vector2(-movement.facing * 9.0 - 2.5, -2.0), Vector2(5, 8)), Color(0.35, 1.0, 0.92))
 
-	# 指向当前攻击方向的武士刀轮廓（随蓄力段位越来越亮、越来越长）
-	var blade_col = Color(0.85, 0.98, 1.0)
-	var blade_len = 18.0
-	var blade_w = 2.0
+	# 指向当前攻击方向的武器轮廓（太刀细刃 vs 重型拆解锤大锤头 + 鬼泣节奏窗口青金闪光！）
+	var w_data = combat.get_active_weapon_data()
+	var blade_col: Color = w_data["blade_color"]
+	var blade_len: float = w_data["blade_len"]
+	var blade_w: float = w_data["blade_width"]
 	if combat.is_charging:
 		if combat.charge_tier == 1:
 			blade_col = Color(0.35, 0.98, 1.0)
-			blade_len = 20.0
-			blade_w = 2.5
+			blade_len += 3.0
+			blade_w += 0.8
 		elif combat.charge_tier == 2:
 			blade_col = Color(1.0, 0.42, 0.9)
-			blade_len = 23.0
-			blade_w = 3.2
+			blade_len += 6.0
+			blade_w += 1.4
 		elif combat.charge_tier >= 3:
 			blade_col = Color(1.0, 1.0, 0.85) if combat.is_charge_perfect_window() else Color(1.0, 0.92, 0.35)
-			blade_len = 27.0
-			blade_w = 4.0
+			blade_len += 9.0
+			blade_w += 2.2
 	elif combat.is_counter_ready():
-		# 精准弹反后满蓄反击就绪：耀眼金白刀身 + 脉冲光环
 		var pulse = 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.03)
 		draw_arc(Vector2.ZERO, 22.0 + pulse * 3.0, 0.0, TAU, 24, Color(1.0, 0.94, 0.35, 0.85), 2.4, false)
 		blade_col = Color(1.0, 0.98, 0.65)
-		blade_len = 26.0
-		blade_w = 3.8
+		blade_len += 8.0
+		blade_w += 1.6
+	elif combat.is_pause_combo_window():
+		# 鬼泣式节奏停顿窗口闪光提示：此时按 J 出节奏衍生技！
+		blade_col = Color(1.0, 0.95, 0.35)
+		draw_circle(_current_aim * blade_len, 4.0, Color(1.0, 0.95, 0.35, 0.9))
 	elif combat.is_heavy_ready() or (_swing_flash > 0.0 and combat.combo_step == 3):
 		blade_col = Color(1.0, 0.35, 0.85)
-		blade_len = 20.0
-		blade_w = 2.5
-	draw_line(_current_aim * 4.0, _current_aim * blade_len, blade_col, blade_w)
+		blade_len += 2.0
+		blade_w += 0.6
+
+	if w_data["is_hammer"]:
+		# 重型拆解锤造型：金属长柄 + 厚重矩形大锤头
+		draw_line(_current_aim * 4.0, _current_aim * (blade_len - 4.0), Color(0.75, 0.8, 0.86), 2.4)
+		var head_center = _current_aim * blade_len
+		var perp = Vector2(-_current_aim.y, _current_aim.x)
+		draw_line(head_center - perp * 6.5, head_center + perp * 6.5, blade_col, 6.5)
+	else:
+		draw_line(_current_aim * 4.0, _current_aim * blade_len, blade_col, blade_w)

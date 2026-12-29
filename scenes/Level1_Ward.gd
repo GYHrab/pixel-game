@@ -8,18 +8,18 @@ const BarrelScript = preload("res://entities/ExplosiveBarrel.gd")
 const PropScript = preload("res://entities/ThrowableProp.gd")
 const LaserScript = preload("res://entities/LaserGate.gd")
 const HazardScript = preload("res://entities/HazardPool.gd")
-const ChestScript = preload("res://entities/EquipChest.gd")
+const ModStationScript = preload("res://entities/ModStation.gd")
+const PickupScript = preload("res://entities/ImplantPickup.gd")
+const RackScript = preload("res://entities/WeaponRack.gd")
 
 @onready var player: CharacterBody2D = $Player
-@onready var status_label: Label = $HUD/StatusLabel
+@onready var minimal_hud: MinimalHUD = $HUD/MinimalHUD
 @onready var banner_label: Label = $HUD/BannerLabel
-@onready var prompt_label: Label = $HUD/PromptLabel
 @onready var dev_panel: DevPanel = $HUD/DevPanel
 @onready var loadout_ui: LoadoutUI = $HUD/LoadoutUI
 
-var _tech_text: String = ""
-var _tech_timer: float = 0.0
-var _banner_timer: float = 2.8
+var _banner_timer: float = 2.2
+var _clear_return_timer: float = 0.0
 
 var _elapsed: float = 0.0
 var _total_enemies: int = 0
@@ -37,14 +37,14 @@ var _fog_layer: Node2D = null   # 高层级房间战争迷雾遮罩（盖住未�
 var _exit_pos: Vector2 = Vector2(3150, -416)
 var _exit_size: Vector2 = Vector2(46, 72)
 
-# 3.3 激活的 4 个实体插件补给箱点位（开局附近放 1 个，方便立刻上手体验构筑！）
-var _chest_spawns: Array[Vector2] = [
-	Vector2(290, 332),    # 1F 病房出口旁（出门即可装第 1 件，触发 000 号台词！）
-	Vector2(780, 532),    # B1 地下毒液密室
-	Vector2(420, 112),    # 2F 激光手术室深处
-	Vector2(750, -148),   # 3F 监控连环廊尽头
+# 2F 废弃黑诊所专属【神经改装手术台】与 4 个局内实体散落插件（无三选一弹窗！）
+var _mod_station_pos: Vector2 = Vector2(420, 104)
+var _implant_spawns: Array = [
+	{"pos": Vector2(780, 532),   "id": "cyber_chest"},   # B1 毒液排污坑深处
+	{"pos": Vector2(1690, 2),    "id": "cyber_blade"},   # 中庭顶层狙击架
+	{"pos": Vector2(560, 57),    "id": "flesh_spring"},  # 2F 手术室夹层
+	{"pos": Vector2(750, -148),  "id": "flesh_tendon"},  # 3F 曜石防线尽头
 ]
-var _active_chest: Node2D = null
 
 func _ready() -> void:
 	player.sandbox_auto_heal = false
@@ -52,25 +52,25 @@ func _ready() -> void:
 	_spawn_interactive_props()
 	_spawn_tactical_enemies()
 	_setup_room_fog_layer()
+
+	RunState.apply_to_player(player)
 	dev_panel.setup(player.movement, player.combat, player.parry, player.innate_skill)
 	loadout_ui.setup(player.loadout)
-	loadout_ui.item_chosen.connect(_on_chest_item_chosen)
+	minimal_hud.setup(player)
 	player.tech_triggered.connect(_on_tech_triggered)
 	player.player_died.connect(_on_player_died)
 
-	banner_label.text = "[警告：B-000 镇静剂输液中断]  //  赤巢隔离病区（W抓钢索 / E捡投掷瓶 / 砍红罐引爆）"
+	banner_label.text = "[赤巢底层 · 断尾封锁区]  —  杀穿大楼乘 4F 电梯返航"
 	banner_label.modulate = Color(1.0, 0.28, 0.35, 1.0)
 	banner_label.visible = true
-	prompt_label.visible = false
 	queue_redraw()
 
 func _on_tech_triggered(tech_name: String) -> void:
-	_tech_text = tech_name
-	_tech_timer = 1.2
+	minimal_hud.show_toast(tech_name, Color(1.0, 0.88, 0.35), 1.8)
 
 func _on_player_died() -> void:
 	_is_dead = true
-	banner_label.text = "[生命体征中断]  已击杀 %d/%d   用时 %.1fs\n按 [R] 从 B-000 隔离病房重开   |   [F2] 切练功沙盒" % [_kills, _total_enemies, _elapsed]
+	banner_label.text = "[生命体征中断]  已击杀 %d/%d   用时 %.1fs\n[R] 重开封锁区   |   [E] 返回安全屋「老扳手」" % [_kills, _total_enemies, _elapsed]
 	banner_label.modulate = Color(1.0, 0.25, 0.35, 1.0)
 	banner_label.visible = true
 
@@ -80,82 +80,110 @@ func _process(delta: float) -> void:
 		get_tree().reload_current_scene()
 		return
 	if Input.is_action_just_pressed("switch_scene"):
+		RunState.sync_from_player(player)
 		Engine.time_scale = 1.0
 		get_tree().change_scene_to_file("res://scenes/Sandbox.tscn")
 		return
 
-	if not _is_dead and not _is_cleared:
-		_elapsed += delta
-		if _banner_timer > 0.0:
-			_banner_timer -= delta
-			if _banner_timer <= 0.0:
-				banner_label.visible = false
+	if _is_dead:
+		minimal_hud.set_prompt("")
+		if Input.is_action_just_pressed("interact"):
+			Engine.time_scale = 1.0
+			get_tree().change_scene_to_file("res://scenes/Safehouse.tscn")
+		return
 
-	if _tech_timer > 0.0:
-		_tech_timer = max(0.0, _tech_timer - delta)
-		if _tech_timer <= 0.0:
-			_tech_text = ""
+	if _is_cleared:
+		_clear_return_timer -= delta
+		if _clear_return_timer <= 0.0:
+			Engine.time_scale = 1.0
+			get_tree().change_scene_to_file("res://scenes/Safehouse.tscn")
+		return
+
+	_elapsed += delta
+	if _banner_timer > 0.0:
+		_banner_timer -= delta
+		if _banner_timer <= 0.0:
+			banner_label.visible = false
 
 	var alive_enemies = get_tree().get_nodes_in_group("enemies").size()
 	_kills = _total_enemies - alive_enemies
 	_update_room_fog(delta)
 
-	var near_exit = not _is_dead and not _is_cleared and player.global_position.distance_to(_exit_pos) <= 58.0
-	var near_chest = _find_nearby_chest()
+	var room_name = _get_current_room_name(player.global_position)
+	minimal_hud.set_zone_info(room_name, "清剿 %d/%d" % [_kills, _total_enemies])
+
+	if loadout_ui.is_modal_open():
+		minimal_hud.set_prompt("")
+		return
+
+	var near_exit = player.global_position.distance_to(_exit_pos) <= 58.0
+	var near_station = _find_nearby_station()
+	var near_rack = _find_nearby_rack()
+	var near_pickup = _find_nearby_pickup()
+
 	if near_exit:
-		prompt_label.visible = true
-		prompt_label.text = "[E] 启动逃生电梯 — 前往安全屋「老扳手」"
+		minimal_hud.set_prompt("[E] 启动逃生电梯 — 返回安全屋「老扳手」")
 		if Input.is_action_just_pressed("interact"):
 			_trigger_stage_clear()
-	elif near_chest != null and not loadout_ui.is_modal_open():
-		prompt_label.visible = true
-		prompt_label.text = "[E] 开启皮下插件箱（3 选 1 装入脊柱槽位）"
+	elif near_station != null:
+		minimal_hud.set_prompt("[E] 使用 %s（装卸六槽插件）" % near_station.station_title)
 		if Input.is_action_just_pressed("interact"):
-			_active_chest = near_chest
-			var choices = EquipmentDB.roll_choices(player.loadout.get_equipped_ids(), 3)
-			loadout_ui.open_draft(choices)
+			loadout_ui.open_workstation(near_station.station_title)
+	elif near_rack != null:
+		var w = WeaponDB.get_weapon(near_rack.weapon_id)
+		minimal_hud.set_prompt("[E] 拾取副武器【%s】（Q 键双武器秒切）" % w["name"])
+		if Input.is_action_just_pressed("interact"):
+			if player.combat.add_weapon(near_rack.weapon_id):
+				near_rack.mark_taken()
+				RunState.sync_from_player(player)
+				minimal_hud.show_toast("获得武器【%s】 — 按 Q 随时秒切!" % w["name"], Color(0.32, 0.98, 1.0), 2.0)
+	elif near_pickup != null:
+		var pd = EquipmentDB.get_item(near_pickup.item_id)
+		var ftag = "赛博" if pd.get("faction", "") == "cyber" else "血肉"
+		minimal_hud.set_prompt("[E] 回收 [%s] %s（带往 2F 手术台 / 安全屋插装）" % [ftag, pd.get("name", "")])
+		if Input.is_action_just_pressed("interact"):
+			var got = near_pickup.collect()
+			if not got.is_empty():
+				minimal_hud.show_toast("+ 已回收 [%s]（可在 2F 手术台或安全屋插装）" % got["name"], Color(0.35, 1.0, 0.72), 2.2)
 	else:
-		prompt_label.visible = false
+		minimal_hud.set_prompt("")
 
-	var combo_txt = "满蓄反击!" if player.combat.is_counter_ready() else ("第3段!" if player.combat.is_heavy_ready() else "%d/2" % player.combat.hit_combo_count)
-	var dash_txt = "就绪" if player.movement.get_dash_cd() <= 0.0 else "%.1fs" % player.movement.get_dash_cd()
-	var i_txt = "就绪" if player.innate_skill.is_ready() else "%.1fs" % player.innate_skill.get_cd_remaining()
-	var slot_txt = "%d/6(赛%d血%d)" % [player.loadout.get_filled_count(), player.loadout.cyber_count, player.loadout.flesh_count]
-	var shield_txt = " 盾:%d" % player.loadout.shield_charges if player.loadout.shield_charges > 0 else ""
-	var hold_txt = " 手持:[%s]" % player.held_prop.prop_label if is_instance_valid(player.held_prop) else ""
-	var tech_part = ("   ★ " + _tech_text) if _tech_text != "" else ""
-	var room_name = _get_current_room_name(player.global_position)
-
-	status_label.text = "[000号·%s] HP:%d/%d%s 槽:%s 杀:%d/%d 冲:%s I斩:%s 连:%s%s%s\n[Tab]六槽 [F1]调参 [F2]沙盒 [R]重开 | E开箱/捡丢  S穿网  Shift+S瞬身慢放  W抓绳  点/长按J斩蓄" % [
-		room_name, player.health.hp, player.health.max_hp, shield_txt, slot_txt, _kills, _total_enemies, dash_txt, i_txt, combo_txt, hold_txt, tech_part
-	]
 	queue_redraw()
 
-func _find_nearby_chest() -> Node2D:
-	if _is_dead or _is_cleared:
-		return null
-	for ch in get_tree().get_nodes_in_group("chests"):
-		if is_instance_valid(ch) and ch.has_method("can_open") and ch.can_open(player.global_position):
-			return ch
+func _find_nearby_rack() -> Node2D:
+	for wr in get_tree().get_nodes_in_group("weapon_racks"):
+		if is_instance_valid(wr) and wr.has_method("can_take") and wr.can_take(player.global_position):
+			return wr
 	return null
 
-func _on_chest_item_chosen(item_id: String, replace_slot: int) -> void:
-	if player.loadout.equip_item(item_id, replace_slot):
-		if is_instance_valid(_active_chest) and _active_chest.has_method("mark_opened"):
-			_active_chest.mark_opened()
-		var d = EquipmentDB.get_item(item_id)
-		if not d.is_empty():
-			_on_tech_triggered("已插装 [%s]!" % d["name"])
-	_active_chest = null
+func _find_nearby_station() -> Node2D:
+	for st in get_tree().get_nodes_in_group("mod_stations"):
+		if is_instance_valid(st) and st.has_method("can_interact") and st.can_interact(player.global_position):
+			return st
+	return null
+
+func _find_nearby_pickup() -> Node2D:
+	for pk in get_tree().get_nodes_in_group("implant_pickups"):
+		if is_instance_valid(pk) and pk.has_method("can_collect") and pk.can_collect(player.global_position):
+			return pk
+	return null
 
 func _trigger_stage_clear() -> void:
 	_is_cleared = true
+	_clear_return_timer = 1.4
 	player.movement.set_locked(true)
 	player.velocity = Vector2.ZERO
-	prompt_label.visible = false
+	minimal_hud.set_prompt("")
+	RunState.sync_from_player(player)
+	RunState.last_run_cleared = true
+	RunState.last_run_kills = _kills
+	RunState.last_run_total = _total_enemies
+	RunState.last_run_time = _elapsed
+	RunState.total_clears += 1
+
 	var clear_rank = "全清屠戮" if _kills >= _total_enemies else ("高烈度突破" if _kills >= int(_total_enemies * 0.6) else "极速突围")
-	banner_label.text = "[已脱离赤巢隔离大楼 — %s]  用时 %.2fs  击杀 %d/%d  剩余HP %d/%d\n按 [R] 刷新速通纪录   |   [F2] 切练功沙盒" % [
-		clear_rank, _elapsed, _kills, _total_enemies, player.health.hp, player.health.max_hp
+	banner_label.text = "[已突破封锁区 — %s]  用时 %.1fs  清剿 %d/%d\n正在乘梯返回安全屋「老扳手」..." % [
+		clear_rank, _elapsed, _kills, _total_enemies
 	]
 	banner_label.modulate = Color(0.25, 1.0, 0.85, 1.0)
 	banner_label.visible = true
@@ -171,14 +199,14 @@ func _get_current_room_name(p: Vector2) -> String:
 func _build_cross_section_building() -> void:
 	# 1. 定义 8 个风格、配色、节奏迥异的连通区域（4F 走出大楼成为开阔雨夜霓虹天台！）
 	_rooms = [
-		{"rect": Rect2(0, 140, 380, 200),    "col": Color(0.08, 0.11, 0.12), "style": "ward",     "name": "1F B-000隔离病房",   "revealed": true,  "fog": 0.0},
-		{"rect": Rect2(380, 140, 860, 200),  "col": Color(0.11, 0.08, 0.10), "style": "corridor", "name": "1F 血腥窄长廊",      "revealed": false, "fog": 0.88},
-		{"rect": Rect2(700, 360, 840, 180),  "col": Color(0.06, 0.10, 0.08), "style": "acid",     "name": "B1 毒液废料坑",      "revealed": false, "fog": 0.90},
-		{"rect": Rect2(1240, -120, 920, 460),"col": Color(0.07, 0.09, 0.14), "style": "atrium",   "name": "1F-2F 巨型钢索中庭", "revealed": false, "fog": 0.88},
-		{"rect": Rect2(340, -120, 900, 240), "col": Color(0.10, 0.07, 0.13), "style": "laser",    "name": "2F 激光封锁手术室",  "revealed": false, "fog": 0.88},
-		{"rect": Rect2(2160, -620, 360, 960),"col": Color(0.06, 0.07, 0.10), "style": "shaft",    "name": "东翼纯蹬墙竖井",     "revealed": false, "fog": 0.88},
-		{"rect": Rect2(680, -360, 1480, 220),"col": Color(0.08, 0.10, 0.15), "style": "security", "name": "3F 暗影连环破门廊",  "revealed": false, "fog": 0.88},
-		{"rect": Rect2(2520, -620, 740, 240),"col": Color(0.04, 0.06, 0.12), "style": "rooftop",  "name": "4F 雨夜赛博停机坪",  "revealed": false, "fog": 0.85},
+		{"rect": Rect2(0, 140, 380, 200),    "col": Color(0.08, 0.11, 0.12), "style": "ward",     "name": "1F 断尾封锁区·入口闸口", "revealed": true,  "fog": 0.0},
+		{"rect": Rect2(380, 140, 860, 200),  "col": Color(0.11, 0.08, 0.10), "style": "corridor", "name": "1F 血腥封锁长廊",        "revealed": false, "fog": 0.88},
+		{"rect": Rect2(700, 360, 840, 180),  "col": Color(0.06, 0.10, 0.08), "style": "acid",     "name": "B1 毒液排污坑",          "revealed": false, "fog": 0.90},
+		{"rect": Rect2(1240, -120, 920, 460),"col": Color(0.07, 0.09, 0.14), "style": "atrium",   "name": "1F-2F 巨型钢索中庭",     "revealed": false, "fog": 0.88},
+		{"rect": Rect2(340, -120, 900, 240), "col": Color(0.10, 0.07, 0.13), "style": "laser",    "name": "2F 废弃黑诊所手术室",    "revealed": false, "fog": 0.88},
+		{"rect": Rect2(2160, -620, 360, 960),"col": Color(0.06, 0.07, 0.10), "style": "shaft",    "name": "东翼纯蹬墙竖井",         "revealed": false, "fog": 0.88},
+		{"rect": Rect2(680, -360, 1480, 220),"col": Color(0.08, 0.10, 0.15), "style": "security", "name": "3F 曜石防线监控廊",      "revealed": false, "fog": 0.88},
+		{"rect": Rect2(2520, -620, 740, 240),"col": Color(0.04, 0.06, 0.12), "style": "rooftop",  "name": "4F 雨夜赛博停机坪",      "revealed": false, "fog": 0.85},
 	]
 
 	# =========================================================================
@@ -425,12 +453,28 @@ func _spawn_interactive_props() -> void:
 	acid1.pool_size = Vector2(410, 16)
 	add_child(acid1)
 
-	# 6. 3.3 实体皮下插件补给箱（按 E 开启 3 选 1 装入六槽！）
-	for cp in _chest_spawns:
-		var ch = Node2D.new()
-		ch.set_script(ChestScript)
-		ch.position = cp
-		add_child(ch)
+	# 6. 2F 废弃黑诊所专属【神经改装手术台】（全图唯一局内换装点，彻底取代廉价三选一箱！）
+	var station = Node2D.new()
+	station.set_script(ModStationScript)
+	station.position = _mod_station_pos
+	station.station_title = "废弃黑诊所 · 神经改装台"
+	station.accent_color = Color(0.25, 0.92, 1.0)
+	add_child(station)
+
+	# 7. 局内 4 个实体散落插件胶囊（E 键直接回收进背包，绝不暂停弹窗！）
+	for sp in _implant_spawns:
+		var pk = Node2D.new()
+		pk.set_script(PickupScript)
+		pk.position = sp["pos"]
+		pk.item_id = sp["id"]
+		add_child(pk)
+
+	# 8. 3.4 工业武器架（1F 封锁长廊前段放 1 把重型拆解锤，出门踹门杀两怪即可按 E 拾取解锁 Q 秒切！）
+	var rack = Node2D.new()
+	rack.set_script(RackScript)
+	rack.weapon_id = "hammer"
+	rack.position = Vector2(560, 332)
+	add_child(rack)
 
 func _setup_room_fog_layer() -> void:
 	_fog_layer = Node2D.new()
@@ -462,93 +506,59 @@ func _draw_room_fog() -> void:
 			_fog_layer.draw_rect(r["rect"], Color(0.02, 0.025, 0.04, a))
 
 func _spawn_tactical_enemies() -> void:
-	# 70 只高密度战术编排敌人（门后伏兵 + 油桶怪堆 + 多层钢架交叉火力，全程停不下来！）
+	# 36 只三兵种协同编排的致命小队（激进刀手突脸 + 持盾防暴顶前 + 高台红线狙击手架枪，彻底告别无脑割草！）
 	var configs = [
-		# --- 1F 走廊前段 (7 只，门 #1 踹开先砸晕 2 只！) ---
-		{"pos": Vector2(420, 315), "heavy": false, "ranged": false},
-		{"pos": Vector2(455, 315), "heavy": false, "ranged": false},
-		{"pos": Vector2(530, 260), "heavy": false, "ranged": true},
-		{"pos": Vector2(610, 260), "heavy": false, "ranged": false},
-		{"pos": Vector2(615, 315), "heavy": false, "ranged": false},
-		{"pos": Vector2(665, 315), "heavy": false, "ranged": false},
-		{"pos": Vector2(735, 315), "heavy": false, "ranged": true},
+		# --- 1F 走廊前段 (4 只：门后刀手 + 狙击手架枪 + 刀手包夹) ---
+		{"pos": Vector2(430, 315), "heavy": false, "ranged": false},
+		{"pos": Vector2(580, 260), "heavy": false, "ranged": true},
+		{"pos": Vector2(655, 315), "heavy": false, "ranged": false},
+		{"pos": Vector2(745, 315), "heavy": false, "ranged": true},
 
-		# --- 1F 走廊后段 (7 只，门 #2 后连环伏兵 + 红罐怪堆) ---
-		{"pos": Vector2(845, 315), "heavy": false, "ranged": false},
-		{"pos": Vector2(885, 315), "heavy": false, "ranged": false},
-		{"pos": Vector2(960, 315), "heavy": false, "ranged": false},
-		{"pos": Vector2(1025, 315), "heavy": true, "ranged": false},
-		{"pos": Vector2(1095, 315), "heavy": false, "ranged": false},
+		# --- 1F 走廊后段 (4 只：持盾兵顶前 + 双狙击掩护) ---
+		{"pos": Vector2(855, 315), "heavy": false, "ranged": false},
+		{"pos": Vector2(1015, 315), "heavy": true, "ranged": false},
 		{"pos": Vector2(1145, 315), "heavy": false, "ranged": true},
-		{"pos": Vector2(1195, 315), "heavy": false, "ranged": true},
+		{"pos": Vector2(1195, 315), "heavy": false, "ranged": false},
 
-		# --- B1 地下废料密室 (8 只，铁网空降混战 + 油桶炸团！) ---
+		# --- B1 地下毒液废料坑 (4 只：毒池两端狙击 + 持盾守箱) ---
 		{"pos": Vector2(835, 515), "heavy": true, "ranged": false},
-		{"pos": Vector2(910, 515), "heavy": false, "ranged": false},
-		{"pos": Vector2(990, 515), "heavy": false, "ranged": false},
-		{"pos": Vector2(1075, 515), "heavy": false, "ranged": false},
-		{"pos": Vector2(1155, 515), "heavy": true, "ranged": false},
-		{"pos": Vector2(1245, 515), "heavy": false, "ranged": true},
+		{"pos": Vector2(1010, 420), "heavy": false, "ranged": false},
 		{"pos": Vector2(1340, 515), "heavy": false, "ranged": false},
-		{"pos": Vector2(1445, 515), "heavy": false, "ranged": true},
+		{"pos": Vector2(1465, 515), "heavy": false, "ranged": true},
 
-		# --- 1F-2F 中央复式大厅 (16 只，四层钢架超高密度立体大混战！) ---
-		{"pos": Vector2(1480, 315), "heavy": false, "ranged": false},
-		{"pos": Vector2(1590, 315), "heavy": false, "ranged": false},
-		{"pos": Vector2(1670, 315), "heavy": false, "ranged": false},
-		{"pos": Vector2(1755, 315), "heavy": true, "ranged": false},
-		{"pos": Vector2(1890, 315), "heavy": false, "ranged": false},
-		{"pos": Vector2(2020, 315), "heavy": false, "ranged": true},
-		{"pos": Vector2(1380, 260), "heavy": false, "ranged": false},
-		{"pos": Vector2(1720, 260), "heavy": false, "ranged": true},
-		{"pos": Vector2(2000, 260), "heavy": false, "ranged": false},
-		{"pos": Vector2(1530, 206), "heavy": false, "ranged": true},
-		{"pos": Vector2(1860, 206), "heavy": false, "ranged": false},
+		# --- 1F-2F 巨型钢索中庭 (8 只：立体三兵种交叉火力) ---
+		{"pos": Vector2(1540, 315), "heavy": false, "ranged": false},
+		{"pos": Vector2(1770, 315), "heavy": true, "ranged": false},
+		{"pos": Vector2(2010, 315), "heavy": false, "ranged": true},
 		{"pos": Vector2(1410, 152), "heavy": false, "ranged": true},
 		{"pos": Vector2(1990, 152), "heavy": false, "ranged": true},
-		{"pos": Vector2(1730, 95),  "heavy": true, "ranged": false},
+		{"pos": Vector2(1730, 95),  "heavy": false, "ranged": false},
 		{"pos": Vector2(1610, -14), "heavy": false, "ranged": true},
 		{"pos": Vector2(1780, -14), "heavy": true, "ranged": false},
 
-		# --- 2F 西翼手术夹层 (8 只，门 #3 踹开清场！) ---
-		{"pos": Vector2(1180, 95),  "heavy": false, "ranged": false},
-		{"pos": Vector2(1135, 95),  "heavy": false, "ranged": false},
-		{"pos": Vector2(980, 95),   "heavy": true, "ranged": false},
-		{"pos": Vector2(960, 42),   "heavy": false, "ranged": true},
-		{"pos": Vector2(1040, 42),  "heavy": false, "ranged": false},
-		{"pos": Vector2(640, 95),   "heavy": true, "ranged": false},
-		{"pos": Vector2(560, 95),   "heavy": false, "ranged": false},
+		# --- 2F 激光封锁手术室 (4 只：激光前后协同埋伏) ---
+		{"pos": Vector2(1170, 95),  "heavy": false, "ranged": false},
+		{"pos": Vector2(990, 42),   "heavy": false, "ranged": true},
+		{"pos": Vector2(620, 95),   "heavy": true, "ranged": false},
 		{"pos": Vector2(540, 42),   "heavy": false, "ranged": true},
 
-		# --- 东翼垂直楼梯间 (5 只，攀爬拦截) ---
-		{"pos": Vector2(2260, 260), "heavy": false, "ranged": false},
+		# --- 东翼纯蹬墙竖井 (2 只：高空狙击压制) ---
 		{"pos": Vector2(2410, 96),  "heavy": false, "ranged": true},
-		{"pos": Vector2(2260, -68), "heavy": false, "ranged": false},
 		{"pos": Vector2(2260, -164),"heavy": false, "ranged": false},
-		{"pos": Vector2(2410, -328),"heavy": false, "ranged": true},
 
-		# --- 3F 监控连环破门廊 (11 只，3 间房连环破门爽杀！) ---
-		{"pos": Vector2(2100, -165),"heavy": false, "ranged": false},
-		{"pos": Vector2(2040, -165),"heavy": false, "ranged": false},
+		# --- 3F 暗影连环破门廊 (6 只：每间 2 人战术组) ---
+		{"pos": Vector2(2095, -165),"heavy": false, "ranged": false},
 		{"pos": Vector2(1870, -220),"heavy": false, "ranged": true},
-		{"pos": Vector2(1780, -165),"heavy": true, "ranged": false},
-		{"pos": Vector2(1600, -165),"heavy": false, "ranged": false},
-		{"pos": Vector2(1545, -165),"heavy": false, "ranged": false},
-		{"pos": Vector2(1420, -165),"heavy": true, "ranged": false},
+		{"pos": Vector2(1595, -165),"heavy": true, "ranged": false},
 		{"pos": Vector2(1370, -220),"heavy": false, "ranged": true},
-		{"pos": Vector2(1100, -165),"heavy": false, "ranged": false},
-		{"pos": Vector2(1030, -165),"heavy": true, "ranged": false},
+		{"pos": Vector2(1095, -165),"heavy": false, "ranged": false},
 		{"pos": Vector2(940, -220), "heavy": false, "ranged": true},
 
-		# --- 4F 顶层逃生电梯最终防线 (8 只精英群！) ---
-		{"pos": Vector2(2575, -405),"heavy": false, "ranged": false},
-		{"pos": Vector2(2625, -405),"heavy": false, "ranged": false},
-		{"pos": Vector2(2700, -460),"heavy": false, "ranged": true},
-		{"pos": Vector2(2770, -405),"heavy": true, "ranged": false},
-		{"pos": Vector2(2840, -516),"heavy": false, "ranged": true},
-		{"pos": Vector2(2880, -405),"heavy": false, "ranged": false},
-		{"pos": Vector2(2960, -460),"heavy": false, "ranged": true},
-		{"pos": Vector2(3025, -405),"heavy": true, "ranged": false},
+		# --- 4F 雨夜赛博停机坪最终防线 (4 只精英协同队) ---
+		{"pos": Vector2(2590, -405),"heavy": false, "ranged": false},
+		{"pos": Vector2(2710, -460),"heavy": false, "ranged": true},
+		{"pos": Vector2(2830, -405),"heavy": true, "ranged": false},
+		{"pos": Vector2(2980, -460),"heavy": false, "ranged": true},
 	]
 	_total_enemies = configs.size()
 	for c in configs:

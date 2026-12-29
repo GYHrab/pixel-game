@@ -77,3 +77,29 @@ func play_charge_release(parent: Node, origin: Vector2, aim: Vector2, tier: int,
 		if is_perfect:
 			JuiceManager.spawn_shockwave(parent, offset_pos, 48.0, 4.5, heavy_color, 0.26)
 		JuiceManager.spawn_burst(parent, offset_pos, aim, col_main, 26 if is_perfect else 18, 0.38, 1.55)
+
+func play_pause_combo(parent: Node, origin: Vector2, aim: Vector2) -> void:
+	# 太刀节奏停顿派生「剑鞘拼刀斩」：青金双弧 + 防反闪环
+	if not is_instance_valid(parent):
+		return
+	var pos = origin + aim * 16.0
+	var a1 = VfxNodeScript.new()
+	a1.setup_slash_arc(pos, aim.angle(), 56.0, 1.45, 11.0, Color(1.0, 0.92, 0.3), 1.0, 0.22)
+	parent.add_child(a1)
+	var a2 = VfxNodeScript.new()
+	a2.setup_slash_arc(pos, aim.angle(), 44.0, 1.3, 7.0, light_color, -1.0, 0.18)
+	parent.add_child(a2)
+	JuiceManager.spawn_shockwave(parent, origin, 42.0, 4.0, Color(1.0, 0.92, 0.3), 0.18)
+
+func play_switch_entry(parent: Node, origin: Vector2, aim: Vector2, _is_air: bool) -> void:
+	# 瞬切太刀「居合拉回斩」：交叉十字残影弧
+	if not is_instance_valid(parent):
+		return
+	var pos = origin + aim * 18.0
+	var a1 = VfxNodeScript.new()
+	a1.setup_slash_arc(pos, aim.angle() + 0.22, 58.0, 1.25, 10.0, light_color, 1.0, 0.20)
+	parent.add_child(a1)
+	var a2 = VfxNodeScript.new()
+	a2.setup_slash_arc(pos, aim.angle() - 0.22, 58.0, 1.25, 10.0, heavy_color, -1.0, 0.20)
+	parent.add_child(a2)
+	JuiceManager.spawn_burst(parent, pos, -aim, light_color, 14, 0.24, 1.15)
