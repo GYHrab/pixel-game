@@ -16,3 +16,6 @@ func play_pause_combo(_parent: Node, _origin: Vector2, _aim: Vector2) -> void:
 
 func play_switch_entry(_parent: Node, _origin: Vector2, _aim: Vector2, _is_air: bool) -> void:
 	pass
+
+func play_dash_attack(_parent: Node, _origin: Vector2, _aim: Vector2) -> void:
+	pass

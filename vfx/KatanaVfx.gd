@@ -12,6 +12,24 @@ func play_swing(parent: Node, origin: Vector2, aim: Vector2, combo_step: int) ->
 	if not is_instance_valid(parent):
 		return
 	var arc = VfxNodeScript.new()
+	# W+J 上挑斩专属纵向拔地大弧光（从身前地面一刀撩过头顶！）
+	if aim.y < -0.55:
+		var up_pos = origin + Vector2(aim.x * 16.0, -8.0)
+		arc.setup_slash_arc(up_pos, aim.angle(), 52.0, 1.48, 11.0, Color(0.45, 0.98, 1.0), 1.0, 0.17)
+		parent.add_child(arc)
+		var pillar = VfxNodeScript.new()
+		pillar.setup_blink_line(origin + Vector2(aim.x * 18.0, 14.0), origin + Vector2(aim.x * 22.0, -56.0), Color(0.45, 0.98, 1.0), 0.18)
+		parent.add_child(pillar)
+		return
+	# 空中 S+J 下劈专属纵向十字斩光！
+	if aim.y > 0.55:
+		var dn_pos = origin + Vector2(aim.x * 12.0, 14.0)
+		arc.setup_slash_arc(dn_pos, aim.angle(), 48.0, 1.45, 11.0, Color(0.45, 0.98, 1.0), 1.0, 0.16)
+		parent.add_child(arc)
+		var drop_line = VfxNodeScript.new()
+		drop_line.setup_blink_line(origin + Vector2(0, -18.0), origin + aim * 54.0, Color(0.85, 1.0, 1.0), 0.15)
+		parent.add_child(drop_line)
+		return
 	var offset_pos = origin + aim * (12.0 if combo_step < 3 else 16.0)
 	if combo_step == 1:
 		arc.setup_slash_arc(offset_pos, aim.angle(), 36.0, 0.95, 7.0, light_color, 1.0, 0.12)
@@ -92,14 +110,26 @@ func play_pause_combo(parent: Node, origin: Vector2, aim: Vector2) -> void:
 	JuiceManager.spawn_shockwave(parent, origin, 42.0, 4.0, Color(1.0, 0.92, 0.3), 0.18)
 
 func play_switch_entry(parent: Node, origin: Vector2, aim: Vector2, _is_air: bool) -> void:
-	# 瞬切太刀「居合拉回斩」：交叉十字残影弧
+	# 瞬切太刀「居合拉回斩」：交叉十字残影弧 + 真空回吸射线
 	if not is_instance_valid(parent):
 		return
-	var pos = origin + aim * 18.0
+	var pos = origin + aim * 20.0
 	var a1 = VfxNodeScript.new()
-	a1.setup_slash_arc(pos, aim.angle() + 0.22, 58.0, 1.25, 10.0, light_color, 1.0, 0.20)
+	a1.setup_slash_arc(pos, aim.angle() + 0.25, 62.0, 1.35, 11.0, light_color, 1.0, 0.22)
 	parent.add_child(a1)
 	var a2 = VfxNodeScript.new()
-	a2.setup_slash_arc(pos, aim.angle() - 0.22, 58.0, 1.25, 10.0, heavy_color, -1.0, 0.20)
+	a2.setup_slash_arc(pos, aim.angle() - 0.25, 62.0, 1.35, 11.0, heavy_color, -1.0, 0.22)
 	parent.add_child(a2)
-	JuiceManager.spawn_burst(parent, pos, -aim, light_color, 14, 0.24, 1.15)
+	JuiceManager.spawn_burst(parent, pos + aim * 24.0, -aim, light_color, 16, 0.24, 1.3)
+
+func play_dash_attack(parent: Node, origin: Vector2, aim: Vector2) -> void:
+	# 冲刺突刺斩：凌厉青白贯穿剑气线 + 前冲破风波！
+	if not is_instance_valid(parent):
+		return
+	var beam = VfxNodeScript.new()
+	beam.setup_blink_line(origin - aim * 12.0, origin + aim * 72.0, Color(0.45, 1.0, 1.0), 0.22)
+	parent.add_child(beam)
+	var arc = VfxNodeScript.new()
+	arc.setup_slash_arc(origin + aim * 28.0, aim.angle(), 44.0, 0.85, 10.0, Color(1.0, 0.96, 0.55), 1.0, 0.16)
+	parent.add_child(arc)
+	JuiceManager.spawn_burst(parent, origin + aim * 20.0, aim, light_color, 14, 0.22, 1.35)

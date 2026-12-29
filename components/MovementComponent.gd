@@ -93,6 +93,7 @@ var _afterimage_timer: float = 0.0
 var _drop_through_timer: float = 0.0  # 下穿青色铁网计时器
 var _grate_drop_hold: float = 0.0     # 铁网上单按 S 的 0.09s 组合键辨别窗（防 Shift+S 误掉）
 var _dash_elapsed: float = 0.0        # 冲刺已持续时间（起手 0.07s 内补按 S 可转低身瞬身）
+var _launch_chase_timer: float = 0.0  # W+J 挑飞命中后的免费「追空高跳」窗口（0.55s 内按空格直达浮空怪高度！）
 
 func _ready() -> void:
 	body = get_parent() as CharacterBody2D
@@ -109,6 +110,17 @@ func refresh_air_mobility() -> void:
 	_can_air_dash = true
 	_dash_cd = 0.0
 	_double_jump_cd = 0.0
+
+func grant_launch_chase(duration: float = 0.55) -> void:
+	_launch_chase_timer = max(_launch_chase_timer, duration)
+
+func cancel_dash_for_action() -> void:
+	if _dash_timer > 0.0:
+		_dash_timer = 0.0
+		if is_phase_dash:
+			_phase_grace_timer = 0.08
+			is_phase_dash = false
+		is_crouching = false
 
 func get_dash_cd() -> float:
 	return _dash_cd
@@ -157,6 +169,7 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 	_phase_grace_timer = max(0.0, _phase_grace_timer - delta)
 	_bhop_timer = max(0.0, _bhop_timer - delta)
 	_rope_regrab_timer = max(0.0, _rope_regrab_timer - delta)
+	_launch_chase_timer = max(0.0, _launch_chase_timer - delta)
 
 	# ===== 垂吊钢索摆荡与滑爬模式（人物位置/倾角/甩跳速度完全跟随晃动的钢索！） =====
 	if is_instance_valid(active_rope):
@@ -418,9 +431,18 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 				else:
 					body.velocity.x = move_toward(body.velocity.x, 0.0, 140.0 * delta)
 
-		# 3. 跳跃 / 冲刺跳容错 / B-Hop / 蹬墙跳 / 二段跳
+		# 3. 跳跃 / 挑飞免费追空高跳 / 冲刺跳容错 / B-Hop / 蹬墙跳 / 二段跳
 		if _jump_buffer_timer > 0.0:
-			if _coyote_timer > 0.0:
+			if _launch_chase_timer > 0.0:
+				# 鬼泣式挑飞追空跃击：不耗二段跳，直接一步送到浮空怪齐平高度！
+				_launch_chase_timer = 0.0
+				_coyote_timer = 0.0
+				_jump_buffer_timer = 0.0
+				body.velocity.y = -440.0
+				body.velocity.x = facing * max(abs(body.velocity.x), 95.0)
+				JuiceManager.spawn_afterimage(body.get_parent(), body.global_position, Vector2(12, 24), Color(0.35, 0.96, 1.0), 0.18)
+				emit_signal("jumped", false)
+			elif _coyote_timer > 0.0:
 				if _dash_grace_timer > 0.0:
 					_execute_dash_jump()
 				elif _bhop_timer > 0.0 and abs(_pre_land_vx) > max_run_speed * 1.1:

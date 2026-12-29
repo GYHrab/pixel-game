@@ -152,6 +152,7 @@ func _physics_process(delta: float) -> void:
 		combat.try_switch_weapon(_current_aim)
 
 	if parry_pressed:
+		movement.cancel_dash_for_action()
 		parry.try_parry()
 	parry.tick(delta)
 
@@ -388,18 +389,47 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, visual_tilt, Vector2.ONE)
 	var sz = Vector2(body_size.x * visual_scale.x, body_size.y * visual_scale.y)
 	var top_left = Vector2(-sz.x * 0.5, body_size.y * 0.5 - sz.y)
+	var f = movement.facing
 
-	var body_col = Color(0.22, 0.25, 0.36) if movement.is_overdrive() else Color(0.16, 0.19, 0.28)
+	# ===== 000号 剧本剪影（蓝白条纹病号服 + 炸毛遮眼黑发 + 发黄腕带飘带 + 赤脚） =====
+	var phase_a = 0.46 if movement.is_phase_evading() else 1.0
+	var gown_col = Color(0.76, 0.85, 0.93, phase_a)
+	var stripe_col = Color(0.26, 0.46, 0.72, phase_a)
 	if movement.is_phase_evading():
-		body_col = Color(0.55, 0.35, 1.0, 0.48)
-	if health.is_flashing():
-		body_col = Color(1.0, 0.35, 0.4)
-	draw_rect(Rect2(top_left, sz), body_col)
+		gown_col = Color(0.62, 0.42, 1.0, phase_a)
+		stripe_col = Color(0.38, 0.22, 0.78, phase_a)
+	elif health.is_flashing():
+		gown_col = Color(1.0, 0.35, 0.42, 1.0)
+		stripe_col = Color(1.0, 0.75, 0.78, 1.0)
 
-	var scarf_col = Color(0.8, 0.55, 1.0) if movement.is_phase_evading() else (Color(1.0, 0.85, 0.25) if movement.is_overdrive() else Color(0.2, 0.95, 1.0))
-	var eye_offset = 3.0 * movement.facing
-	draw_rect(Rect2(top_left.x, top_left.y + 5.0, sz.x, 4.0), scarf_col)
-	draw_rect(Rect2(eye_offset - 1.5, top_left.y + 6.0, 3.0, 2.0), Color(1.0, 1.0, 1.0))
+	# 赤脚微步态（奔跑时交替起伏）
+	var step = sin(Time.get_ticks_msec() * 0.022) * 1.6 if (is_on_floor() and abs(velocity.x) > 35.0) else 0.0
+	var foot_col = Color(0.84, 0.72, 0.66, phase_a)
+	draw_rect(Rect2(-4.5, body_size.y * 0.5 - 2.5 + step * 0.5, 3.5, 2.5), foot_col)
+	draw_rect(Rect2(1.2, body_size.y * 0.5 - 2.5 - step * 0.5, 3.5, 2.5), foot_col)
+
+	# 病号服躯干 + 两条竖纹
+	var torso_h = max(8.0, sz.y - 7.5)
+	var torso_y = body_size.y * 0.5 - 2.2 - torso_h
+	draw_rect(Rect2(-sz.x * 0.44, torso_y, sz.x * 0.88, torso_h), gown_col)
+	draw_line(Vector2(-sz.x * 0.18, torso_y + 1.0), Vector2(-sz.x * 0.18, torso_y + torso_h), stripe_col, 1.4)
+	draw_line(Vector2(sz.x * 0.18, torso_y + 1.0), Vector2(sz.x * 0.18, torso_y + torso_h), stripe_col, 1.4)
+
+	# 飘动病历腕带 / 领巾（随速度反向飘曳，超速变金、瞬身变紫、平时发黄/青光）
+	var band_col = Color(0.88, 0.78, 0.36, phase_a) if not movement.is_overdrive() else Color(1.0, 0.92, 0.25, phase_a)
+	var trail_x = clamp(-velocity.x * 0.032, -13.0, 13.0) - f * 4.5
+	var trail_y = clamp(-velocity.y * 0.018, -6.0, 7.0) + sin(Time.get_ticks_msec() * 0.016) * 1.4
+	draw_line(Vector2(-f * 2.0, torso_y + 3.0), Vector2(trail_x, torso_y + 3.5 + trail_y), band_col, 2.0)
+
+	# 头部 + 炸毛遮眼黑发 + 冷白微光眼神
+	var head_c = Vector2(f * 0.8, torso_y - 3.2)
+	draw_circle(head_c, 4.4, Color(0.85, 0.76, 0.72, phase_a))
+	var hair_col = Color(0.09, 0.11, 0.16, phase_a)
+	draw_circle(head_c + Vector2(-f * 0.6, -1.2), 4.7, hair_col)
+	draw_line(head_c + Vector2(-4.5, -3.5), head_c + Vector2(-6.5, -5.5), hair_col, 1.6)
+	draw_line(head_c + Vector2(1.0, -4.2), head_c + Vector2(3.5, -6.2), hair_col, 1.6)
+	var eye_glow = Color(1.0, 0.92, 0.35) if movement.is_overdrive() else Color(0.32, 0.96, 1.0)
+	draw_rect(Rect2(head_c.x + f * 1.6 - 1.0, head_c.y - 0.5, 2.4, 1.5), eye_glow)
 
 	# 电容护盾外环提示（有护盾时泛柔和青蓝护盾圈）
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

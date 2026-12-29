@@ -20,6 +20,8 @@ var facing: float = -1.0
 
 var _respawn_timer: float = 0.0
 var _hitstun_timer: float = 0.0
+var _juggle_timer: float = 0.0       # 被挑飞浮空计时（期间低重力滞空，方便玩家跳起接空中连段！）
+var _spike_down_active: bool = false # 被空中 S+J 扣杀砸地状态（触地爆冲击波！）
 var _stun_timer: float = 0.0
 var _patrol_dir: float = 1.0
 var _patrol_timer: float = 0.0
@@ -118,6 +120,31 @@ func apply_parry_stun(duration: float, push_dir: Vector2) -> void:
 	health.visual_scale = Vector2(1.45, 0.62)
 	queue_redraw()
 
+func apply_launch_juggle(launch_vy: float, duration: float, align_x: float = NAN) -> void:
+	# 关键修复：先抬离地面 3px 并锁定向上初速度，防止首帧 is_on_floor() 把浮空计时误清零！
+	if is_on_floor():
+		global_position.y -= 3.0
+	if not is_nan(align_x):
+		global_position.x = lerpf(global_position.x, align_x, 0.45)
+	velocity.y = min(velocity.y, launch_vy)
+	_juggle_timer = max(_juggle_timer, duration)
+	_hitstun_timer = max(_hitstun_timer, duration)
+	_spike_down_active = false
+	_windup_timer = 0.0
+	_combo_followup_left = 0
+	_sniper_locked = false
+	health.visual_scale = Vector2(0.66, 1.52)
+	queue_redraw()
+
+func apply_aerial_spike(spike_vx: float, spike_vy: float = 640.0) -> void:
+	# 空中 S+J 下劈命中浮空怪：像排球扣杀一样狠狠砸回地面！
+	_juggle_timer = 0.0
+	_spike_down_active = true
+	_hitstun_timer = max(_hitstun_timer, 0.42)
+	velocity = Vector2(spike_vx, spike_vy)
+	health.visual_scale = Vector2(0.65, 1.48)
+	queue_redraw()
+
 func _on_damaged(_amount: int, knockback: Vector2, is_heavy_hit: bool) -> void:
 	_alerted = true
 	velocity = knockback
@@ -154,8 +181,24 @@ func _physics_process(delta: float) -> void:
 			JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, Color(0.5, 0.9, 1.0), 8, 0.2)
 		return
 
-	if not is_on_floor():
-		velocity.y += GRAVITY * delta
+	if is_on_floor() and velocity.y >= 0.0:
+		if _spike_down_active:
+			_spike_down_active = false
+			health.visual_scale = Vector2(1.55, 0.52)
+			JuiceManager.spawn_shockwave(get_parent(), global_position + Vector2(0, body_size.y * 0.5), 52.0, 4.5, Color(0.35, 0.95, 1.0), 0.20)
+			JuiceManager.spawn_burst(get_parent(), global_position + Vector2(0, body_size.y * 0.5), Vector2.UP, Color(0.55, 0.98, 1.0), 12, 0.24, 1.2)
+			JuiceManager.shake(5.5)
+		_juggle_timer = 0.0
+	elif not is_on_floor():
+		if _juggle_timer > 0.0:
+			_juggle_timer = max(0.0, _juggle_timer - delta)
+			# 上升段顺畅冲顶，到达顶点后极低重力悬浮在半空等你跳上来连砍！
+			if velocity.y < -45.0:
+				velocity.y += GRAVITY * 0.82 * delta
+			else:
+				velocity.y = min(velocity.y + GRAVITY * 0.22 * delta, 75.0)
+		else:
+			velocity.y += GRAVITY * delta
 
 	_attack_cd = max(0.0, _attack_cd - delta)
 	_jump_cd = max(0.0, _jump_cd - delta)
@@ -361,12 +404,44 @@ func _draw() -> void:
 	if health.is_flashing():
 		col = Color(1.0, 1.0, 1.0)
 
-	# 主体轮廓
-	draw_rect(Rect2(top_left, sz), col)
+	# 三兵种差异化战术剪影（一眼区分：刀手 / 持盾重装 / 红线狙击手！）
+	if is_heavy:
+		# 持盾防暴重装兵：厚重肩甲 + 头盔面罩 + 高压电击锤
+		draw_rect(Rect2(top_left.x, top_left.y + 5.0, sz.x, sz.y - 5.0), col.darkened(0.25))
+		draw_rect(Rect2(top_left.x - 1.5, top_left.y + 4.0, sz.x + 3.0, 8.0), col)
+		draw_rect(Rect2(-5.5, top_left.y - 1.0, 11.0, 7.0), col.darkened(0.1))
+		var baton_tip = Vector2(-facing * 10.0, top_left.y - 6.0) if _windup_timer > 0.0 else Vector2(-facing * 8.0, top_left.y + 10.0)
+		draw_line(Vector2(-facing * 4.0, top_left.y + 9.0), baton_tip, Color(1.0, 0.78, 0.28), 2.6)
+	elif is_ranged:
+		# 红线狙击手：兜帽风衣 + 长管电磁狙击枪随瞄准线实时转动！
+		draw_rect(Rect2(top_left.x + 1.0, top_left.y + 6.0, sz.x - 2.0, sz.y - 6.0), col.darkened(0.2))
+		var hood = PackedVector2Array([
+			Vector2(-5.5, top_left.y + 7.0),
+			Vector2(0.0, top_left.y - 2.0),
+			Vector2(5.5, top_left.y + 7.0)
+		])
+		draw_colored_polygon(hood, col)
+		var gun_dir = _aim_dir if _windup_timer > 0.0 else Vector2(facing, 0.0)
+		draw_line(Vector2(0, top_left.y + 10.0), gun_dir * 16.0 + Vector2(0, top_left.y + 10.0), Color(0.75, 0.80, 0.88), 2.0)
+	else:
+		# 激进突击刀手：前倾猎杀体态 + 反手赤红战刃（前摇时明显拉刀蓄势！）
+		draw_rect(Rect2(top_left.x + 1.0, top_left.y + 6.0, sz.x - 2.0, sz.y - 6.0), col.darkened(0.18))
+		draw_circle(Vector2(facing * 1.2, top_left.y + 3.5), 4.2, col)
+		var blade_end = Vector2(-facing * 14.0, top_left.y + 2.0) if _windup_timer > 0.0 else Vector2(facing * 13.0, top_left.y + 13.0)
+		draw_line(Vector2(facing * 3.0, top_left.y + 10.0), blade_end, Color(1.0, 0.85, 0.88) if _windup_timer <= 0.0 else Color(1.0, 0.95, 0.35), 2.2)
+
+	# 浮空受击态：醒目青白反重力托环 + 上升气流线（一眼看清已被挑飞可追击！）
+	if _juggle_timer > 0.0 and not is_on_floor():
+		var pulse_j = 0.65 + 0.35 * sin(Time.get_ticks_msec() * 0.015)
+		var foot_y = body_size.y * 0.5 + 3.0
+		draw_line(Vector2(-12, foot_y), Vector2(12, foot_y), Color(0.32, 0.96, 1.0, 0.85 * pulse_j), 2.0)
+		draw_line(Vector2(-7, foot_y + 4), Vector2(7, foot_y + 4), Color(0.75, 1.0, 1.0, 0.6 * pulse_j), 1.2)
+		draw_line(Vector2(-sz.x * 0.5 - 4, 6), Vector2(-sz.x * 0.5 - 4, -12), Color(0.4, 0.95, 1.0, 0.55), 1.2)
+		draw_line(Vector2(sz.x * 0.5 + 4, 6), Vector2(sz.x * 0.5 + 4, -12), Color(0.4, 0.95, 1.0, 0.55), 1.2)
 	# 眼睛/目镜
-	var eye_x = 3.0 * facing
-	var eye_col = Color(1.0, 0.95, 0.35) if _alerted else Color(0.08, 0.08, 0.12)
-	draw_rect(Rect2(Vector2(eye_x - 2.0, top_left.y + 5.0), Vector2(4.0, 3.0)), eye_col)
+	var eye_x = 2.6 * facing
+	var eye_col = Color(1.0, 0.95, 0.35) if _alerted else Color(0.18, 0.18, 0.24)
+	draw_rect(Rect2(Vector2(eye_x - 1.8, top_left.y + 3.0), Vector2(3.6, 2.2)), eye_col)
 
 	# 持盾防暴兵：醒目的正面厚重青蓝能量防暴盾（盾碎消失！）
 	if shield_intact and _stun_timer <= 0.0:

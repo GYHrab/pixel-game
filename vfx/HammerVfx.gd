@@ -11,6 +11,15 @@ func play_swing(parent: Node, origin: Vector2, aim: Vector2, combo_step: int) ->
 	if not is_instance_valid(parent):
 		return
 	var arc = VfxNodeScript.new()
+	if aim.y < -0.55:
+		var up_pos = origin + Vector2(aim.x * 20.0, -10.0)
+		arc.setup_slash_arc(up_pos, aim.angle(), 66.0, 1.55, 16.0, swing_color, 1.0, 0.22)
+		parent.add_child(arc)
+		var pillar = VfxNodeScript.new()
+		pillar.setup_blink_line(origin + Vector2(aim.x * 20.0, 16.0), origin + Vector2(aim.x * 24.0, -68.0), spark_color, 0.22)
+		parent.add_child(pillar)
+		JuiceManager.spawn_shockwave(parent, origin + Vector2(aim.x * 22.0, 8.0), 48.0, 4.5, swing_color, 0.20)
+		return
 	var offset_pos = origin + aim * (18.0 if combo_step < 3 else 24.0)
 	if combo_step < 3:
 		arc.setup_slash_arc(offset_pos, aim.angle(), 54.0, 1.35, 14.0, swing_color, 1.0 if combo_step == 1 else -1.0, 0.18)
@@ -51,7 +60,18 @@ func play_switch_entry(parent: Node, origin: Vector2, _aim: Vector2, is_air: boo
 	# 瞬切重锤「陨星砸地」：超大范围熔岩双冲击波 + 碎石爆发！
 	if not is_instance_valid(parent):
 		return
-	var r = 130.0 if is_air else 82.0
-	JuiceManager.spawn_shockwave(parent, origin + Vector2(0, 8), r, 8.0, heavy_color, 0.32)
-	JuiceManager.spawn_shockwave(parent, origin + Vector2(0, 8), r * 0.65, 5.0, spark_color, 0.24)
-	JuiceManager.spawn_burst(parent, origin + Vector2(0, 8), Vector2.UP, spark_color, 26, 0.38, 1.5)
+	var r = 135.0 if is_air else 88.0
+	JuiceManager.spawn_shockwave(parent, origin + Vector2(0, 8), r, 8.5, heavy_color, 0.34)
+	JuiceManager.spawn_shockwave(parent, origin + Vector2(0, 8), r * 0.65, 5.0, spark_color, 0.25)
+	JuiceManager.spawn_burst(parent, origin + Vector2(0, 8), Vector2.UP, spark_color, 28, 0.38, 1.55)
+
+func play_dash_attack(parent: Node, origin: Vector2, aim: Vector2) -> void:
+	# 重锤冲刺猛击：熔岩破城重冲波！
+	if not is_instance_valid(parent):
+		return
+	var pos = origin + aim * 28.0
+	var arc = VfxNodeScript.new()
+	arc.setup_slash_arc(pos, aim.angle(), 64.0, 1.35, 18.0, heavy_color, 1.0, 0.22)
+	parent.add_child(arc)
+	JuiceManager.spawn_shockwave(parent, pos, 58.0, 5.5, spark_color, 0.22)
+	JuiceManager.spawn_burst(parent, pos, aim, spark_color, 18, 0.28, 1.4)
