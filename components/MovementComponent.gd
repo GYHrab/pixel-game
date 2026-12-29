@@ -146,8 +146,11 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 	if not body or is_locked:
 		return
 
-	# 各类计时器更新
-	_dash_cd = max(0.0, _dash_cd - delta)
+	# 各类计时器更新（赛博 2 件共振加速冲刺冷却！）
+	var cd_mult = 1.0
+	if body and "loadout" in body and body.loadout:
+		cd_mult = body.loadout.get_cd_speed_mult()
+	_dash_cd = max(0.0, _dash_cd - delta * cd_mult)
 	_double_jump_cd = max(0.0, _double_jump_cd - delta)
 	_wall_lock_timer = max(0.0, _wall_lock_timer - delta)
 	_dash_grace_timer = max(0.0, _dash_grace_timer - delta)

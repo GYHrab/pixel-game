@@ -10,6 +10,7 @@ signal player_died()
 @onready var parry: ParryComponent = $ParryComponent
 @onready var health: HealthComponent = $HealthComponent
 @onready var innate_skill: SkillBase = $InnateSkill
+@onready var loadout: LoadoutComponent = $LoadoutComponent
 @onready var camera: Camera2D = $Camera2D
 @onready var col_shape: CollisionShape2D = $CollisionShape2D
 
@@ -30,6 +31,10 @@ func _ready() -> void:
 	JuiceManager.register_camera(camera)
 	health.max_hp = 15
 	health.reset()
+	if loadout:
+		loadout.set_base_max_hp(15)
+		loadout.first_equip_quote.connect(func(q: String): emit_signal("tech_triggered", q))
+		loadout.synergy_triggered.connect(func(s: String): emit_signal("tech_triggered", s))
 
 	movement.jumped.connect(_on_jumped)
 	movement.bhopped.connect(_on_bhopped)
@@ -75,8 +80,18 @@ func try_phase_evade() -> bool:
 	movement.trigger_phase_evade()
 	return true
 
+func grant_invuln(duration: float) -> void:
+	_hurt_invuln = max(_hurt_invuln, duration)
+
 func receive_enemy_hit(amount: int, knockback: Vector2) -> void:
 	if _hurt_invuln > 0.0:
+		return
+	# 电容回充胸甲临时护盾优先抵挡伤害！
+	if loadout and loadout.try_absorb_shield():
+		_hurt_invuln = 0.45
+		JuiceManager.spawn_shockwave(get_parent(), global_position, 34.0, 3.5, Color(0.25, 0.95, 1.0), 0.18)
+		JuiceManager.play_parry_sfx(false)
+		emit_signal("tech_triggered", "电容护盾抵挡伤害!")
 		return
 	_hurt_invuln = 0.65
 	health.take_damage(amount, knockback, true)
@@ -134,15 +149,16 @@ func _physics_process(delta: float) -> void:
 		parry.try_parry()
 	parry.tick(delta)
 
-	# I 键原生技能 & K 键进化技能
+	# I 键原生技能 & K 键进化技能（受赛博 2 件共振冷却加速）
+	var cd_mult = loadout.get_cd_speed_mult() if loadout else 1.0
 	if innate_skill:
-		innate_skill.tick(delta)
+		innate_skill.tick(delta * cd_mult)
 		if innate_pressed:
 			var aim8 = _get_8dir_aim(input_x)
 			if innate_skill.try_cast({"body": self, "aim": aim8}):
 				visual_scale = Vector2(1.55, 0.58)
 	if evo_skill:
-		evo_skill.tick(delta)
+		evo_skill.tick(delta * cd_mult)
 		if evo_pressed:
 			var aim8 = _get_8dir_aim(input_x)
 			if evo_skill.try_cast({"body": self, "aim": aim8}):
@@ -201,6 +217,10 @@ func _on_skill_cast(s_name: String) -> void:
 	emit_signal("tech_triggered", "发动 %s!" % s_name)
 
 func _handle_prop_interact(input_x: float) -> void:
+	# 站在未开启的插件箱旁按 E 时优先开箱，不误甩手里的投掷瓶
+	for ch in get_tree().get_nodes_in_group("chests"):
+		if is_instance_valid(ch) and ch.has_method("can_open") and ch.can_open(global_position):
+			return
 	if is_instance_valid(held_prop):
 		var dir = _get_8dir_aim(input_x)
 		held_prop.throw_from(global_position + dir * 10.0, dir)
@@ -225,6 +245,10 @@ func _on_parry_started() -> void:
 
 func _on_parry_normal(_kind: String, _source: Node) -> void:
 	visual_scale = Vector2(1.3, 0.78)
+	if loadout:
+		var extra_cd = loadout.on_any_parry()
+		if extra_cd > 0.0 and innate_skill:
+			innate_skill.reduce_cooldown(extra_cd)
 	JuiceManager.hitstop(0.06)
 	JuiceManager.shake(4.5)
 	JuiceManager.spawn_shockwave(get_parent(), global_position, 34.0, 3.5, Color(0.35, 0.95, 1.0), 0.18)
@@ -239,6 +263,12 @@ func _on_parry_perfect(_kind: String, _source: Node) -> void:
 	movement.refresh_air_mobility()
 	if innate_skill:
 		innate_skill.on_perfect_parry()
+		if loadout:
+			var extra_cd = loadout.on_any_parry()
+			if extra_cd > 0.0:
+				innate_skill.reduce_cooldown(extra_cd)
+	elif loadout:
+		loadout.on_any_parry()
 	if evo_skill:
 		evo_skill.on_perfect_parry()
 	JuiceManager.hitstop(0.13)
@@ -287,6 +317,8 @@ func _on_jumped(is_double: bool) -> void:
 	visual_scale = Vector2(0.74, 1.32)
 	var col = Color(0.4, 0.95, 1.0) if is_double else Color(0.85, 0.92, 1.0)
 	JuiceManager.spawn_burst(get_parent(), global_position + Vector2(0, 10), Vector2.DOWN, col, 6, 0.18)
+	if is_double and loadout:
+		loadout.trigger_spring_shockwave(get_parent(), global_position)
 
 func _on_bhopped(_speed: float) -> void:
 	visual_scale = Vector2(0.7, 1.38)
@@ -298,6 +330,8 @@ func _on_wall_jumped(normal: Vector2, is_boosted: bool) -> void:
 	visual_scale = Vector2(0.7, 1.35)
 	var col = Color(1.0, 0.85, 0.25) if is_boosted else Color(0.3, 1.0, 0.85)
 	JuiceManager.spawn_burst(get_parent(), global_position - normal * 6.0, normal, col, 10 if is_boosted else 7, 0.22)
+	if loadout:
+		loadout.trigger_spring_shockwave(get_parent(), global_position)
 	if is_boosted:
 		JuiceManager.shake(2.5)
 		emit_signal("tech_triggered", "超速蹬墙 WALL BOOST!")
@@ -311,8 +345,9 @@ func _on_phase_dashed(dir: Vector2) -> void:
 	JuiceManager.spawn_burst(get_parent(), global_position + Vector2(0, 6), -dir, Color(0.7, 0.38, 1.0), 10, 0.22)
 
 func _on_phase_evaded() -> void:
-	# Shift+S 极限闪避成功：触发酷炫子弹时间慢放 + 紫色冲击波 + 返还 50% 冲刺 CD！
-	JuiceManager.trigger_slowmo(0.42, 0.28)
+	# Shift+S 极限闪避成功：触发酷炫子弹时间慢放（超频反应眼延长至 0.85s）+ 紫色冲击波 + 返还 50% 冲刺 CD！
+	var dur = loadout.get_slowmo_duration() if loadout else 0.42
+	JuiceManager.trigger_slowmo(dur, 0.28)
 	JuiceManager.shake(3.5)
 	JuiceManager.spawn_shockwave(get_parent(), global_position, 38.0, 3.5, Color(0.75, 0.4, 1.0), 0.18)
 	JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, Color(0.75, 0.5, 1.0), 14, 0.24)
@@ -347,8 +382,12 @@ func _draw() -> void:
 	draw_rect(Rect2(top_left.x, top_left.y + 5.0, sz.x, 4.0), scarf_col)
 	draw_rect(Rect2(eye_offset - 1.5, top_left.y + 6.0, 3.0, 2.0), Color(1.0, 1.0, 1.0))
 
-	# 弹反光环（金色=精准窗口，青色=普通窗口）
+	# 电容护盾外环提示（有护盾时泛柔和青蓝护盾圈）
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if loadout and loadout.shield_charges > 0:
+		draw_arc(Vector2.ZERO, 17.0, 0.0, TAU, 20, Color(0.25, 0.92, 1.0, 0.55), 1.6, false)
+
+	# 弹反光环（金色=精准窗口，青色=普通窗口）
 	if parry.is_active():
 		var ring_col = Color(1.0, 0.92, 0.25, 0.9) if parry.is_in_perfect_window() else Color(0.3, 0.9, 1.0, 0.65)
 		draw_arc(Vector2.ZERO, 20.0, 0.0, TAU, 24, ring_col, 2.5 if parry.is_in_perfect_window() else 1.8, false)

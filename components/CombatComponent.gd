@@ -223,9 +223,11 @@ func _execute_attack(aim_dir: Vector2) -> void:
 	JuiceManager.play_swing_sfx(combo_step)
 	emit_signal("attack_started", combo_step, aim)
 
-	# 命中判定
-	var reach = heavy_range if is_heavy else light_range
-	var dmg = heavy_damage if is_heavy else light_damage
+	# 命中判定（接入 LoadoutComponent 的范围/增伤/骨刺叠层被动）
+	var loadout: LoadoutComponent = body.loadout if ("loadout" in body) else null
+	var in_slowmo = JuiceManager.is_in_slowmo()
+	var reach = heavy_range if is_heavy else (light_range * (loadout.get_light_range_mult() if loadout else 1.0))
+	var dmg = (heavy_damage if is_heavy else light_damage) + (loadout.get_attack_bonus_damage(is_heavy, in_slowmo) if loadout else 0)
 	var kb_power = (310.0 if is_heavy else 190.0) * knockback_mult
 	var kb_up = (-150.0 if is_heavy else -90.0) * knockback_mult
 
@@ -260,8 +262,12 @@ func _execute_attack(aim_dir: Vector2) -> void:
 			hit_any = true
 			var kb = aim * kb_power + Vector2(0.0, kb_up)
 			var killed = h.take_damage(dmg, kb, is_heavy)
+			if not is_heavy and loadout:
+				loadout.on_light_hit()
 			if killed:
 				killed_any = true
+				if is_heavy and loadout:
+					loadout.on_heavy_or_skill_kill()
 			if weapon_vfx:
 				weapon_vfx.play_hit(body.get_parent(), enemy.global_position, aim, combo_step, killed)
 			emit_signal("attack_hit", enemy, combo_step, killed)
@@ -331,9 +337,24 @@ func _execute_charge_attack(aim_dir: Vector2, tier: int, is_perfect: bool) -> vo
 	JuiceManager.play_charge_release_sfx(tier, is_perfect)
 	emit_signal("charge_released", tier, is_perfect, aim)
 
-	var reach = 74.0 if tier == 1 else (90.0 if tier == 2 else (charge_range * (1.22 if is_perfect else 1.08)))
-	# 蓄力伤害严格高于平 A 第 3 下(2伤)：1段=3, 2段=4, 3段=5, 完美/弹反派生=6
-	var dmg = 3 if tier == 1 else (4 if tier == 2 else (6 if is_perfect else 5))
+	var loadout: LoadoutComponent = body.loadout if ("loadout" in body) else null
+	var in_slowmo = JuiceManager.is_in_slowmo()
+	var bone_bonus = loadout.consume_bone_stacks(in_slowmo) if loadout else 0
+	var blackout_blast = (loadout != null and loadout.has_combo_blackout and in_slowmo)
+
+	# 3 段满蓄力重击 / 弹反派生满蓄反击：自带 0.32s 短暂无敌帧 + 范围震慑冲击波（无处决拖节奏，怪堆放心输出！）
+	if tier >= 3 and body.has_method("grant_invuln"):
+		body.grant_invuln(0.32)
+		JuiceManager.spawn_shockwave(body.get_parent(), body.global_position, 96.0, 5.0, Color(1.0, 0.9, 0.35), 0.24)
+
+	var range_mult = loadout.get_charge_range_mult() if loadout else 1.0
+	var reach = (74.0 if tier == 1 else (90.0 if tier == 2 else (charge_range * (1.22 if is_perfect else 1.08)))) * range_mult
+	if blackout_blast:
+		reach *= 1.35
+		JuiceManager.spawn_shockwave(body.get_parent(), body.global_position, 130.0, 7.0, Color(1.0, 0.2, 0.55), 0.30)
+	# 蓄力伤害严格高于平 A 第 3 下(2伤)：1段=3, 2段=4, 3段=5, 完美/弹反派生=6 + 装备/骨刺加成
+	var base_dmg = 3 if tier == 1 else (4 if tier == 2 else (6 if is_perfect else 5))
+	var dmg = base_dmg + bone_bonus + (3 if blackout_blast else 0) + (loadout.get_attack_bonus_damage(true, in_slowmo) if loadout else 0)
 	var stun_dur = 0.45 if tier == 1 else (0.85 if tier == 2 else (1.5 if is_perfect else 1.25))
 	var kb_power = (260.0 if tier == 1 else (340.0 if tier == 2 else (440.0 if is_perfect else 380.0))) * knockback_mult
 	var kb_up = (-125.0 if tier == 1 else (-160.0 if tier == 2 else (-200.0 if is_perfect else -175.0))) * knockback_mult
@@ -358,12 +379,15 @@ func _execute_charge_attack(aim_dir: Vector2, tier: int, is_perfect: bool) -> vo
 			continue
 		var to_enemy = enemy.global_position - body.global_position
 		var dist = to_enemy.length()
-		if dist <= reach and (dist < 28.0 or to_enemy.normalized().dot(aim) > -0.1):
+		var hit_cone = (tier >= 3 or blackout_blast or dist < 34.0 or to_enemy.normalized().dot(aim) > -0.1)
+		if dist <= reach and hit_cone:
 			hit_any = true
-			var kb = aim * kb_power + Vector2(0.0, kb_up)
+			var kb = (to_enemy.normalized() if dist > 2.0 else aim) * kb_power + Vector2(0.0, kb_up)
 			var killed = h.take_damage(dmg, kb, true)
 			if killed:
 				killed_any = true
+				if loadout:
+					loadout.on_heavy_or_skill_kill()
 			if enemy.has_method("apply_parry_stun") and not killed:
 				enemy.apply_parry_stun(stun_dur, aim)
 			if weapon_vfx:

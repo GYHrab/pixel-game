@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scenes/Sandbox.gd" id="1_sandbox"]
 [ext_resource type="Script" path="res://entities/Player.gd" id="2_player"]
@@ -9,6 +9,7 @@
 [ext_resource type="Script" path="res://components/ParryComponent.gd" id="7_parry"]
 [ext_resource type="Script" path="res://components/HealthComponent.gd" id="8_health"]
 [ext_resource type="Script" path="res://skills/BlinkSlashSkill.gd" id="9_blink_skill"]
+[ext_resource type="Script" path="res://components/LoadoutComponent.gd" id="10_loadout"]
 
 [sub_resource type="RectangleShape2D" id="RectangleShape2D_player"]
 size = Vector2(14, 22)
@@ -50,6 +51,9 @@ script = ExtResource("8_health")
 
 [node name="InnateSkill" type="Node" parent="Player"]
 script = ExtResource("9_blink_skill")
+
+[node name="LoadoutComponent" type="Node" parent="Player"]
+script = ExtResource("10_loadout")
 
 [node name="Camera2D" type="Camera2D" parent="Player"]
 position_smoothing_enabled = true

@@ -73,6 +73,8 @@ func _execute(ctx: Dictionary) -> bool:
 	# 4. 判定路径上所有敌人
 	var hit_any: bool = false
 	var kills: int = 0
+	var loadout: LoadoutComponent = body.loadout if ("loadout" in body) else null
+	var extra_dmg = loadout.get_attack_bonus_damage(true, JuiceManager.is_in_slowmo()) if loadout else 0
 	for enemy in body.get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(enemy) or not enemy.has_method("get_health"):
 			continue
@@ -83,10 +85,12 @@ func _execute(ctx: Dictionary) -> bool:
 		if dist <= hit_radius:
 			hit_any = true
 			var kb = aim * 300.0 + Vector2(0.0, -140.0)
-			var killed = h.take_damage(slash_damage, kb, true)
+			var killed = h.take_damage(slash_damage + extra_dmg, kb, true)
 			JuiceManager.spawn_burst(world, enemy.global_position, aim, Color(1.0, 0.3, 0.78), 18, 0.30, 1.35)
 			if killed:
 				kills += 1
+				if loadout:
+					loadout.on_heavy_or_skill_kill()
 				JuiceManager.spawn_shockwave(world, enemy.global_position, 48.0, 5.0, Color(1.0, 0.9, 0.3), 0.22)
 
 	# 击杀反馈与本技能自身击杀减 CD（延迟到 try_cast 设完冷却后扣减，用 call_deferred 确保生效）

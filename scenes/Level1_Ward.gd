@@ -8,12 +8,14 @@ const BarrelScript = preload("res://entities/ExplosiveBarrel.gd")
 const PropScript = preload("res://entities/ThrowableProp.gd")
 const LaserScript = preload("res://entities/LaserGate.gd")
 const HazardScript = preload("res://entities/HazardPool.gd")
+const ChestScript = preload("res://entities/EquipChest.gd")
 
 @onready var player: CharacterBody2D = $Player
 @onready var status_label: Label = $HUD/StatusLabel
 @onready var banner_label: Label = $HUD/BannerLabel
 @onready var prompt_label: Label = $HUD/PromptLabel
 @onready var dev_panel: DevPanel = $HUD/DevPanel
+@onready var loadout_ui: LoadoutUI = $HUD/LoadoutUI
 
 var _tech_text: String = ""
 var _tech_timer: float = 0.0
@@ -35,12 +37,14 @@ var _fog_layer: Node2D = null   # 高层级房间战争迷雾遮罩（盖住未�
 var _exit_pos: Vector2 = Vector2(3150, -416)
 var _exit_size: Vector2 = Vector2(46, 72)
 
-# 3.3 装备箱预留点位（藏在密室与各翼尽头）
-var _chest_markers: Array[Vector2] = [
-	Vector2(780, 532),    # B1 地下废料密室
-	Vector2(420, 112),    # 2F 西翼手术夹层
+# 3.3 激活的 4 个实体插件补给箱点位（开局附近放 1 个，方便立刻上手体验构筑！）
+var _chest_spawns: Array[Vector2] = [
+	Vector2(290, 332),    # 1F 病房出口旁（出门即可装第 1 件，触发 000 号台词！）
+	Vector2(780, 532),    # B1 地下毒液密室
+	Vector2(420, 112),    # 2F 激光手术室深处
 	Vector2(750, -148),   # 3F 监控连环廊尽头
 ]
+var _active_chest: Node2D = null
 
 func _ready() -> void:
 	player.sandbox_auto_heal = false
@@ -49,6 +53,8 @@ func _ready() -> void:
 	_spawn_tactical_enemies()
 	_setup_room_fog_layer()
 	dev_panel.setup(player.movement, player.combat, player.parry, player.innate_skill)
+	loadout_ui.setup(player.loadout)
+	loadout_ui.item_chosen.connect(_on_chest_item_chosen)
 	player.tech_triggered.connect(_on_tech_triggered)
 	player.player_died.connect(_on_player_died)
 
@@ -95,24 +101,52 @@ func _process(delta: float) -> void:
 	_update_room_fog(delta)
 
 	var near_exit = not _is_dead and not _is_cleared and player.global_position.distance_to(_exit_pos) <= 58.0
-	prompt_label.visible = near_exit
+	var near_chest = _find_nearby_chest()
 	if near_exit:
+		prompt_label.visible = true
 		prompt_label.text = "[E] 启动逃生电梯 — 前往安全屋「老扳手」"
 		if Input.is_action_just_pressed("interact"):
 			_trigger_stage_clear()
+	elif near_chest != null and not loadout_ui.is_modal_open():
+		prompt_label.visible = true
+		prompt_label.text = "[E] 开启皮下插件箱（3 选 1 装入脊柱槽位）"
+		if Input.is_action_just_pressed("interact"):
+			_active_chest = near_chest
+			var choices = EquipmentDB.roll_choices(player.loadout.get_equipped_ids(), 3)
+			loadout_ui.open_draft(choices)
+	else:
+		prompt_label.visible = false
 
 	var combo_txt = "满蓄反击!" if player.combat.is_counter_ready() else ("第3段!" if player.combat.is_heavy_ready() else "%d/2" % player.combat.hit_combo_count)
 	var dash_txt = "就绪" if player.movement.get_dash_cd() <= 0.0 else "%.1fs" % player.movement.get_dash_cd()
-	var dj_txt = "就绪" if player.movement.get_double_jump_cd() <= 0.0 else "%.1fs" % player.movement.get_double_jump_cd()
 	var i_txt = "就绪" if player.innate_skill.is_ready() else "%.1fs" % player.innate_skill.get_cd_remaining()
+	var slot_txt = "%d/6(赛%d血%d)" % [player.loadout.get_filled_count(), player.loadout.cyber_count, player.loadout.flesh_count]
+	var shield_txt = " 盾:%d" % player.loadout.shield_charges if player.loadout.shield_charges > 0 else ""
 	var hold_txt = " 手持:[%s]" % player.held_prop.prop_label if is_instance_valid(player.held_prop) else ""
 	var tech_part = ("   ★ " + _tech_text) if _tech_text != "" else ""
 	var room_name = _get_current_room_name(player.global_position)
 
-	status_label.text = "[000号·%s] HP:%d/%d 杀:%d/%d %.1fs 冲:%s 二跳:%s I斩:%s 连:%s%s%s\n[F1]调参 [F2]沙盒 [R]重开 | S穿铁网/速降  Shift+S瞬身慢放  W抓钢索  E捡/丢  砍红罐  破门" % [
-		room_name, player.health.hp, player.health.max_hp, _kills, _total_enemies, _elapsed, dash_txt, dj_txt, i_txt, combo_txt, hold_txt, tech_part
+	status_label.text = "[000号·%s] HP:%d/%d%s 槽:%s 杀:%d/%d 冲:%s I斩:%s 连:%s%s%s\n[Tab]六槽 [F1]调参 [F2]沙盒 [R]重开 | E开箱/捡丢  S穿网  Shift+S瞬身慢放  W抓绳  点/长按J斩蓄" % [
+		room_name, player.health.hp, player.health.max_hp, shield_txt, slot_txt, _kills, _total_enemies, dash_txt, i_txt, combo_txt, hold_txt, tech_part
 	]
 	queue_redraw()
+
+func _find_nearby_chest() -> Node2D:
+	if _is_dead or _is_cleared:
+		return null
+	for ch in get_tree().get_nodes_in_group("chests"):
+		if is_instance_valid(ch) and ch.has_method("can_open") and ch.can_open(player.global_position):
+			return ch
+	return null
+
+func _on_chest_item_chosen(item_id: String, replace_slot: int) -> void:
+	if player.loadout.equip_item(item_id, replace_slot):
+		if is_instance_valid(_active_chest) and _active_chest.has_method("mark_opened"):
+			_active_chest.mark_opened()
+		var d = EquipmentDB.get_item(item_id)
+		if not d.is_empty():
+			_on_tech_triggered("已插装 [%s]!" % d["name"])
+	_active_chest = null
 
 func _trigger_stage_clear() -> void:
 	_is_cleared = true
@@ -391,6 +425,13 @@ func _spawn_interactive_props() -> void:
 	acid1.pool_size = Vector2(410, 16)
 	add_child(acid1)
 
+	# 6. 3.3 实体皮下插件补给箱（按 E 开启 3 选 1 装入六槽！）
+	for cp in _chest_spawns:
+		var ch = Node2D.new()
+		ch.set_script(ChestScript)
+		ch.position = cp
+		add_child(ch)
+
 func _setup_room_fog_layer() -> void:
 	_fog_layer = Node2D.new()
 	_fog_layer.z_index = 20  # 盖在敌人与道具上方，未进入的房间笼罩暗影迷雾
@@ -633,10 +674,3 @@ func _draw() -> void:
 	draw_rect(gate_rect, Color(0.25, 0.98, 0.85, 0.65 + pulse * 0.35), false, 2.5)
 	if font:
 		draw_string(font, _exit_pos + Vector2(-28, -44), "逃生电梯 [E]", HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0.35, 1.0, 0.9))
-
-	# 5. 绘制 3.3 装备箱预留灰盒锚点
-	for m in _chest_markers:
-		draw_rect(Rect2(m - Vector2(10, 8), Vector2(20, 16)), Color(0.25, 0.22, 0.32, 0.88))
-		draw_rect(Rect2(m - Vector2(10, 8), Vector2(20, 16)), Color(0.95, 0.78, 0.25, 0.85), false, 1.5)
-		if font:
-			draw_string(font, m + Vector2(-24, -14), "装备箱(3.3)", HORIZONTAL_ALIGNMENT_CENTER, -1, 8, Color(0.95, 0.82, 0.35, 0.85))

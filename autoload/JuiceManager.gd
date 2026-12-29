@@ -61,6 +61,9 @@ func trigger_slowmo(duration: float = 0.42, scale_val: float = 0.28) -> void:
 	if _hitstop_timer <= 0.0:
 		Engine.time_scale = _slowmo_scale
 
+func is_in_slowmo() -> bool:
+	return _slowmo_timer > 0.0
+
 func shake(amount: float) -> void:
 	var eff = amount * shake_mult
 	if eff <= 0.0:
