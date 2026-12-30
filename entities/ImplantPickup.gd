@@ -25,7 +25,7 @@ func collect() -> Dictionary:
 	is_collected = true
 	visible = false
 	var data = EquipmentDB.get_item(item_id)
-	RunState.add_to_stash(item_id)
+	RunState.add_to_stash(item_id, true)
 	var col = Color(0.28, 0.95, 1.0) if data.get("faction", "") == "cyber" else Color(1.0, 0.32, 0.48)
 	JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, col, 14, 0.28, 1.1)
 	JuiceManager.play_charge_ready_sfx(1)

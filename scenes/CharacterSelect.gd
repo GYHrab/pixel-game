@@ -3,21 +3,57 @@ extends Node2D
 # 《脊城》（SPINE CITY）— 主脑监控终端选人界面 + 5 秒黑屏终端开场演出
 # 严格还原剧本第 3 节 3 行硬核档案与红/白/黄终端日志。
 
-const CHAR_IDS: Array[String] = ["000", "liquidator", "boxer"]
+const CHAR_IDS: Array[String] = ["000"]  # Step 4.6: 灰盒期间隐藏 2 个不可选占位角色
 
 var _selected_idx: int = 0
-var _in_intro: bool = false
-var _intro_timer: float = 0.0
-var _intro_duration: float = 4.6
 var _shake_hint: float = 0.0
 var _locked_msg: String = ""
 var _locked_timer: float = 0.0
+var _pending_delete_slot: int = 0
+var _pending_delete_timer: float = 0.0
 
 func _ready() -> void:
 	Engine.time_scale = 1.0
 	queue_redraw()
 
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_1:
+			_pending_delete_slot = 0
+			SaveManager.load_slot(1)
+			JuiceManager.play_swing_sfx(1)
+			queue_redraw()
+		elif event.physical_keycode == KEY_2:
+			_pending_delete_slot = 0
+			SaveManager.load_slot(2)
+			JuiceManager.play_swing_sfx(1)
+			queue_redraw()
+		elif event.physical_keycode == KEY_3:
+			_pending_delete_slot = 0
+			SaveManager.load_slot(3)
+			JuiceManager.play_swing_sfx(1)
+			queue_redraw()
+		elif event.physical_keycode == KEY_DELETE or event.physical_keycode == KEY_BACKSPACE:
+			if _pending_delete_slot == SaveManager.active_slot:
+				_pending_delete_slot = 0
+				_pending_delete_timer = 0.0
+				SaveManager.reset_slot(SaveManager.active_slot)
+				_locked_msg = "已清空 [存档 %d] 的进化点与进化树记录" % SaveManager.active_slot
+				_locked_timer = 1.8
+				JuiceManager.play_parry_sfx(false)
+			else:
+				_pending_delete_slot = SaveManager.active_slot
+				_pending_delete_timer = 3.0
+				_locked_msg = "警告：3 秒内再次按 [Backspace/Delete] 确认清空 [存档 %d]！" % SaveManager.active_slot
+				_locked_timer = 3.0
+				JuiceManager.play_swing_sfx(1)
+			queue_redraw()
+
 func _process(delta: float) -> void:
+	if _pending_delete_timer > 0.0:
+		_pending_delete_timer = max(0.0, _pending_delete_timer - delta)
+		if _pending_delete_timer <= 0.0:
+			_pending_delete_slot = 0
 	if _locked_timer > 0.0:
 		_locked_timer = max(0.0, _locked_timer - delta)
 		if _locked_timer <= 0.0:
@@ -25,25 +61,16 @@ func _process(delta: float) -> void:
 	if _shake_hint > 0.0:
 		_shake_hint = max(0.0, _shake_hint - delta)
 
-	if _in_intro:
-		_intro_timer += delta
-		if _intro_timer >= _intro_duration or (_intro_timer >= 0.45 and _any_confirm_just_pressed()):
-			RunState.intro_played = true
-			get_tree().change_scene_to_file("res://scenes/Safehouse.tscn")
-			return
-		queue_redraw()
-		return
-
 	if Input.is_action_just_pressed("switch_scene"):
 		get_tree().change_scene_to_file("res://scenes/Sandbox.tscn")
 		return
 
 	if Input.is_action_just_pressed("move_left"):
 		_selected_idx = (_selected_idx - 1 + CHAR_IDS.size()) % CHAR_IDS.size()
-		JuiceManager.play_swing_sfx(false)
+		JuiceManager.play_swing_sfx(1)
 	elif Input.is_action_just_pressed("move_right"):
 		_selected_idx = (_selected_idx + 1) % CHAR_IDS.size()
-		JuiceManager.play_swing_sfx(false)
+		JuiceManager.play_swing_sfx(1)
 	elif _any_confirm_just_pressed():
 		_try_confirm_character()
 
@@ -66,9 +93,13 @@ func _try_confirm_character() -> void:
 		_shake_hint = 0.22
 		JuiceManager.play_parry_sfx(false)
 		return
+	var skip_intro = SaveManager.intro_played
 	RunState.reset_for_new_character(cid)
 	JuiceManager.play_charge_ready_sfx(2)
-	get_tree().change_scene_to_file("res://scenes/IntroCutscene.tscn")
+	if skip_intro:
+		get_tree().change_scene_to_file("res://scenes/Safehouse.tscn")
+	else:
+		get_tree().change_scene_to_file("res://scenes/IntroCutscene.tscn")
 
 func _draw() -> void:
 	var vp = get_viewport_rect().size
@@ -84,18 +115,24 @@ func _draw() -> void:
 	if font == null:
 		return
 
-	if _in_intro:
-		_draw_intro_sequence(w, h, font)
-		return
-
-	var pulse = 0.65 + 0.35 * sin(Time.get_ticks_msec() * 0.005)
-
-	# 顶部主脑监控终端栏（去剧透，仅冷峻编号）
-	draw_rect(Rect2(0, 0, w, 46), Color(0.03, 0.04, 0.06, 0.95))
-	draw_line(Vector2(0, 46), Vector2(w, 46), Color(0.88, 0.18, 0.28, 0.75), 1.2)
+	# 顶部主脑监控终端栏（去剧透，右上展示 3 个独立永久存档槽！）
+	draw_rect(Rect2(0, 0, w, 52), Color(0.03, 0.04, 0.06, 0.95))
+	draw_line(Vector2(0, 52), Vector2(w, 52), Color(0.88, 0.18, 0.28, 0.75), 1.2)
 	draw_string(font, Vector2(22, 22), "SPINE CITY // 脊城接入终端", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.25, 0.35, 0.95))
-	draw_string(font, Vector2(22, 37), "SELECT SUBJECT  —  选择接入目标", HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.55, 0.65, 0.75, 0.85))
-	draw_string(font, Vector2(w - 190, 28), "SIGNAL ● ACTIVE", HORIZONTAL_ALIGNMENT_RIGHT, 168, 9, Color(1.0, 0.25, 0.32, pulse))
+	draw_string(font, Vector2(22, 39), "SELECT SUBJECT  —  选择接入目标（死亡不掉进化点，换存档才重来）", HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.55, 0.65, 0.75, 0.85))
+
+	for s in range(1, 4):
+		var sum = SaveManager.peek_slot_summary(s)
+		var active_s = (s == SaveManager.active_slot)
+		var sx = w - 312.0 + float(s - 1) * 100.0
+		var sr = Rect2(sx, 10, 92, 32)
+		draw_rect(sr, Color(0.08, 0.14, 0.16, 0.95) if active_s else Color(0.04, 0.05, 0.07, 0.85))
+		draw_rect(sr, Color(0.35, 0.98, 0.82, 0.95) if active_s else Color(0.24, 0.28, 0.36, 0.65), false, 1.5 if active_s else 1.0)
+		draw_string(font, Vector2(sx + 6, 23), "[%d] 存档 0%d" % [s, s], HORIZONTAL_ALIGNMENT_LEFT, 80, 8, Color(0.42, 1.0, 0.84) if active_s else Color(0.62, 0.68, 0.76))
+		var info_s = "%dEP · %d阶" % [sum["ep"], sum["nodes"]] if (sum["exists"] or active_s) else "空存档"
+		if active_s:
+			info_s = "%dEP · %d节点" % [SaveManager.evo_points, SaveManager.unlocked_nodes.size()]
+		draw_string(font, Vector2(sx + 6, 36), info_s, HORIZONTAL_ALIGNMENT_LEFT, 80, 8, Color(0.95, 0.88, 0.42) if active_s else Color(0.48, 0.54, 0.62))
 
 	# 三张角色档案卡
 	var card_w = 186.0
@@ -148,7 +185,7 @@ func _draw() -> void:
 	if _locked_msg != "":
 		draw_string(font, Vector2(0, h - 54), _locked_msg, HORIZONTAL_ALIGNMENT_CENTER, w, 10, Color(1.0, 0.45, 0.42))
 
-	draw_string(font, Vector2(0, h - 26), "[A / D] 切换档案     [Enter / Space / E] 确认接入     [F2] 直接进入练功沙盒", HORIZONTAL_ALIGNMENT_CENTER, w, 9, Color(0.58, 0.68, 0.78, 0.85))
+	draw_string(font, Vector2(0, h - 26), "[1/2/3] 切存档   [Backspace] 清空当前档   [Enter/Space] 接入", HORIZONTAL_ALIGNMENT_CENTER, w, 9, Color(0.58, 0.68, 0.78, 0.85))
 
 func _draw_subject_silhouette(base: Vector2, cid: String, accent: Color) -> void:
 	# 极简剪影锚点，仅传达三人体态与设定，不做繁琐像素画
@@ -186,25 +223,3 @@ func _draw_wrapped_text(font: Font, pos: Vector2, text: String, max_w: float, fo
 	if line != "":
 		draw_string(font, Vector2(pos.x, y), line, HORIZONTAL_ALIGNMENT_LEFT, max_w, font_size, col)
 
-func _draw_intro_sequence(w: float, h: float, font: Font) -> void:
-	var meta = RunState.get_character_meta()
-	var log_text: String = meta["intro_log"]
-	var log_col: Color = meta["intro_color"]
-
-	# 打字机逐字推进
-	var chars = int(clamp(_intro_timer / 1.15, 0.0, 1.0) * float(log_text.length()))
-	var shown = log_text.substr(0, chars)
-	var cursor = "_" if int(_intro_timer * 6.0) % 2 == 0 else " "
-
-	draw_string(font, Vector2(0, h * 0.44), shown + cursor, HORIZONTAL_ALIGNMENT_CENTER, w, 15, log_col)
-
-	if _intro_timer > 1.45:
-		var a1 = clamp((_intro_timer - 1.45) / 0.5, 0.0, 1.0)
-		draw_string(font, Vector2(0, h * 0.54), "> 生命体征恢复 // 定位信标已离线", HORIZONTAL_ALIGNMENT_CENTER, w, 9, Color(0.58, 0.64, 0.72, a1))
-
-	# 末段平滑淡黑切场
-	if _intro_timer > _intro_duration - 0.6:
-		var fade = clamp((_intro_timer - (_intro_duration - 0.6)) / 0.6, 0.0, 1.0)
-		draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, fade))
-
-	draw_string(font, Vector2(0, h - 22), "[Space / Enter] 跳过", HORIZONTAL_ALIGNMENT_CENTER, w, 8, Color(0.45, 0.50, 0.58, 0.7))

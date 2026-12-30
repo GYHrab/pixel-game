@@ -48,12 +48,12 @@ func _process(delta: float) -> void:
 	if _t >= 3.55:
 		_trigger_sfx_once("slash_door", func():
 			JuiceManager.play_door_break_sfx()
-			JuiceManager.play_hit_sfx(true, false)
+			JuiceManager.play_hit_sfx(3, false)
 			_shake = 9.0
 		)
 	if _t >= 6.45:
 		_trigger_sfx_once("arrive_door", func():
-			JuiceManager.play_swing_sfx(false)
+			JuiceManager.play_swing_sfx(1)
 		)
 
 	var skip = _t >= 0.45 and (
@@ -64,6 +64,8 @@ func _process(delta: float) -> void:
 	)
 	if _t >= _total_duration or skip:
 		RunState.intro_played = true
+		SaveManager.intro_played = true
+		SaveManager.save_current()
 		get_tree().change_scene_to_file("res://scenes/Safehouse.tscn")
 		return
 

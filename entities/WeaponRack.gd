@@ -8,7 +8,7 @@ var is_taken: bool = false
 func _ready() -> void:
 	add_to_group("weapon_racks")
 	z_index = 3
-	if RunState.weapons.has(weapon_id):
+	if RunState.weapon_stash.has(weapon_id) or RunState.weapons.has(weapon_id):
 		is_taken = true
 	queue_redraw()
 
@@ -35,9 +35,18 @@ func _draw() -> void:
 	# 武器底座 + 悬空微浮的拆解锤轮廓
 	var bob = sin(Time.get_ticks_msec() * 0.005) * 3.0
 	draw_rect(Rect2(-14, 4, 28, 4), Color(0.32, 0.36, 0.42))
-	draw_line(Vector2(-10, -6 + bob), Vector2(8, -16 + bob), Color(0.75, 0.8, 0.85), 2.5)
-	draw_rect(Rect2(3, -24 + bob, 12, 14), col)
-	draw_rect(Rect2(3, -24 + bob, 12, 14), Color(1.0, 0.92, 0.5, pulse), false, 1.5)
+	if weapon_id == "spear":
+		draw_line(Vector2(-15, -4 + bob), Vector2(10, -20 + bob), Color(0.75, 0.82, 0.88), 2.0)
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(18, -25 + bob),
+			Vector2(11, -15 + bob),
+			Vector2(6, -19 + bob),
+			Vector2(9, -24 + bob)
+		]), col)
+	else:
+		draw_line(Vector2(-10, -6 + bob), Vector2(8, -16 + bob), Color(0.75, 0.8, 0.85), 2.5)
+		draw_rect(Rect2(3, -24 + bob, 12, 14), col)
+		draw_rect(Rect2(3, -24 + bob, 12, 14), Color(1.0, 0.92, 0.5, pulse), false, 1.5)
 	var font = ThemeDB.fallback_font
 	if font:
 		draw_string(font, Vector2(-32, -30 + bob), "%s [E]" % w.get("name", "武器"), HORIZONTAL_ALIGNMENT_CENTER, -1, 8, Color(1.0, 0.78, 0.35, pulse))

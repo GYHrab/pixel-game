@@ -21,14 +21,14 @@ script = ExtResource("1_ward")
 
 [node name="Background" type="ColorRect" parent="."]
 z_index = -10
-offset_left = -300.0
-offset_top = -900.0
-offset_right = 3700.0
-offset_bottom = 900.0
-color = Color(0.025, 0.03, 0.045, 1)
+offset_left = -200.0
+offset_top = -200.0
+offset_right = 4200.0
+offset_bottom = 1300.0
+color = Color(0.015, 0.018, 0.030, 1)
 
 [node name="Player" type="CharacterBody2D" parent="."]
-position = Vector2(80, 315)
+position = Vector2(154, 764)
 collision_layer = 4
 collision_mask = 9
 script = ExtResource("2_player")
@@ -58,13 +58,13 @@ script = ExtResource("9_blink_skill")
 script = ExtResource("10_loadout")
 
 [node name="Camera2D" type="Camera2D" parent="Player"]
-zoom = Vector2(1.48, 1.48)
+zoom = Vector2(1.68, 1.68)
 position_smoothing_enabled = true
 position_smoothing_speed = 9.0
-limit_left = -60
-limit_top = -640
-limit_right = 3320
-limit_bottom = 580
+limit_left = 0
+limit_top = 0
+limit_right = 3864
+limit_bottom = 1064
 
 [node name="HUD" type="CanvasLayer" parent="."]
 

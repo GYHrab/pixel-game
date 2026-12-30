@@ -11,9 +11,9 @@ const VfxNodeScript = preload("res://vfx/VfxNode.gd")
 
 func _ready() -> void:
 	skill_name = "本能瞬移斩"
-	base_cooldown = 5.0
-	kill_cd_refund = 1.5
-	parry_cd_refund = 1.5
+	base_cooldown = 8.0
+	kill_cd_refund = 1.0
+	parry_cd_refund = 1.2
 
 func _execute(ctx: Dictionary) -> bool:
 	var body: CharacterBody2D = ctx.get("body", null)
@@ -49,6 +49,15 @@ func _execute(ctx: Dictionary) -> bool:
 	if hit_wall:
 		end_pos = hit_wall.position - aim * 12.0
 
+	# 胶囊体形状退避检测（test_move）：杜绝斜向瞬移斩把 14x22 角色卡进天花板/墙角！
+	var base_xf = body.global_transform
+	for step_back in range(0, 44, 4):
+		var candidate = end_pos - aim * float(step_back)
+		var test_xf = Transform2D(base_xf.get_rotation(), candidate)
+		if not body.test_move(test_xf, Vector2.ZERO):
+			end_pos = candidate
+			break
+
 	var world = body.get_parent()
 	# 1. 路径残影链
 	for i in range(5):
@@ -56,10 +65,21 @@ func _execute(ctx: Dictionary) -> bool:
 		var col = Color(0.25, 0.95, 1.0) if (i % 2 == 0) else Color(1.0, 0.22, 0.65)
 		JuiceManager.spawn_afterimage(world, p, Vector2(16, 22), col, 0.24)
 
+	# 毒池落点保护：如果落点在毒池内或贴近毒面上方，抬升到安全空中并给轻微上托
+	var lifted_from_pool = false
+	for pool in body.get_tree().get_nodes_in_group("hazard_pools"):
+		if is_instance_valid(pool) and pool.has_method("get_pool_rect"):
+			var pr: Rect2 = pool.get_pool_rect().grow(12.0)
+			if pr.has_point(end_pos + Vector2(0, 10)):
+				end_pos.y = min(end_pos.y, pool.global_position.y - 28.0)
+				lifted_from_pool = true
+
 	# 2. 瞬间移动并保留出刀余速（支持衔接冲刺跳/蹬墙）
 	body.global_position = end_pos
 	body.velocity = aim * exit_speed
-	if not body.is_on_floor() and body.velocity.y > -60.0:
+	if lifted_from_pool:
+		body.velocity.y = min(body.velocity.y, -150.0)
+	elif not body.is_on_floor() and body.velocity.y > -60.0:
 		body.velocity.y = min(body.velocity.y, -95.0)
 
 	# 3. 霓虹撕裂斩击线 + 起止点冲击波
@@ -74,7 +94,7 @@ func _execute(ctx: Dictionary) -> bool:
 	var hit_any: bool = false
 	var kills: int = 0
 	var loadout: LoadoutComponent = body.loadout if ("loadout" in body) else null
-	var extra_dmg = loadout.get_attack_bonus_damage(true, JuiceManager.is_in_slowmo()) if loadout else 0
+	var extra_dmg = (loadout.get_attack_bonus_damage(true, JuiceManager.is_in_slowmo()) + loadout.get_skill_bonus_damage()) if loadout else 0
 	for enemy in body.get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(enemy) or not enemy.has_method("get_health"):
 			continue
@@ -83,6 +103,8 @@ func _execute(ctx: Dictionary) -> bool:
 			continue
 		var dist = _point_to_segment_dist(enemy.global_position, start_pos, end_pos)
 		if dist <= hit_radius:
+			if enemy.has_method("check_front_shield"):
+				enemy.check_front_shield(start_pos, true)
 			hit_any = true
 			var kb = aim * 300.0 + Vector2(0.0, -140.0)
 			var killed = h.take_damage(slash_damage + extra_dmg, kb, true)

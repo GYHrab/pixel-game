@@ -2,6 +2,7 @@ extends Node2D
 class_name VfxNode
 
 var kind: String = "afterimage"
+var pooled: bool = false
 var life: float = 0.16
 var max_life: float = 0.16
 var color: Color = Color(0.2, 0.95, 1.0, 1.0)
@@ -101,7 +102,10 @@ func setup_floating_text(pos: Vector2, text_str: String, col: Color, size_px: in
 func _process(delta: float) -> void:
 	life -= delta
 	if life <= 0.0:
-		queue_free()
+		if pooled:
+			JuiceManager.recycle_vfx(self)
+		else:
+			queue_free()
 		return
 	if kind == "burst":
 		for s in sparks:

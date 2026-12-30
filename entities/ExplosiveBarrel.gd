@@ -58,10 +58,6 @@ func detonate() -> void:
 			if other.global_position.distance_to(global_position) <= blast_radius * 1.05:
 				other.call_deferred("detonate")
 
-	for p in get_tree().get_nodes_in_group("player"):
-		if is_instance_valid(p) and p.has_signal("tech_triggered"):
-			p.emit_signal("tech_triggered", "高爆清场 BOOM!")
-
 	queue_free()
 
 func _draw() -> void:

@@ -59,7 +59,12 @@ func play_hit(parent: Node, hit_pos: Vector2, aim: Vector2, combo_step: int, is_
 func play_charge_release(parent: Node, origin: Vector2, aim: Vector2, tier: int, is_perfect: bool) -> void:
 	if not is_instance_valid(parent):
 		return
-	var offset_pos = origin + aim * (14.0 + float(tier) * 3.0)
+	var offset_pos = origin + aim * (18.0 + float(tier) * 10.0)
+	# 八方拔刀居合突斩：沿 8 方向拉出长距离居合刀光轨！
+	var trail_len = 74.0 if tier == 1 else (98.0 if tier == 2 else (136.0 if is_perfect else 122.0))
+	var dash_line = VfxNodeScript.new()
+	dash_line.setup_blink_line(origin, origin + aim * trail_len, Color(1.0, 0.96, 0.55) if (tier >= 3 and is_perfect) else (heavy_color if tier >= 2 else light_color), 0.24)
+	parent.add_child(dash_line)
 	if tier == 1:
 		# 1 段：青蓝亮弧
 		var a1 = VfxNodeScript.new()

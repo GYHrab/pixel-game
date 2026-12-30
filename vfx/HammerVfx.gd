@@ -21,11 +21,17 @@ func play_swing(parent: Node, origin: Vector2, aim: Vector2, combo_step: int) ->
 		JuiceManager.spawn_shockwave(parent, origin + Vector2(aim.x * 22.0, 8.0), 48.0, 4.5, swing_color, 0.20)
 		return
 	var offset_pos = origin + aim * (18.0 if combo_step < 3 else 24.0)
-	if combo_step < 3:
-		arc.setup_slash_arc(offset_pos, aim.angle(), 54.0, 1.35, 14.0, swing_color, 1.0 if combo_step == 1 else -1.0, 0.18)
+	if combo_step == 1:
+		arc.setup_slash_arc(offset_pos, aim.angle(), 48.0, 1.35, 14.0, swing_color, 1.0, 0.18)
+	elif combo_step == 2:
+		# 第 2 段：360° 全周旋风大回环！
+		arc.setup_slash_arc(origin, aim.angle(), 68.0, 3.10, 16.0, swing_color, -1.0, 0.24)
+		JuiceManager.spawn_shockwave(parent, origin, 78.0, 6.0, swing_color, 0.22)
 	else:
-		arc.setup_slash_arc(offset_pos, aim.angle(), 70.0, 1.6, 20.0, heavy_color, 1.0, 0.24)
-		JuiceManager.spawn_shockwave(parent, offset_pos, 56.0, 5.5, swing_color, 0.22)
+		# 第 3 段：重锤砸地爆熔岩大冲击波！
+		arc.setup_slash_arc(offset_pos, aim.angle(), 68.0, 1.7, 22.0, heavy_color, 1.0, 0.26)
+		JuiceManager.spawn_shockwave(parent, offset_pos, 92.0, 7.0, heavy_color, 0.26)
+		JuiceManager.spawn_burst(parent, offset_pos, Vector2.UP, spark_color, 14, 0.28, 1.35)
 	parent.add_child(arc)
 
 func play_hit(parent: Node, hit_pos: Vector2, aim: Vector2, combo_step: int, is_kill: bool) -> void:
@@ -38,13 +44,15 @@ func play_hit(parent: Node, hit_pos: Vector2, aim: Vector2, combo_step: int, is_
 func play_charge_release(parent: Node, origin: Vector2, aim: Vector2, tier: int, is_perfect: bool) -> void:
 	if not is_instance_valid(parent):
 		return
-	var offset_pos = origin + aim * 26.0
+	var offset_pos = origin + aim * 28.0
 	var col = Color(1.0, 0.94, 0.4) if is_perfect else (heavy_color if tier >= 2 else swing_color)
+	var radius = 92.0 if tier == 1 else (124.0 if tier == 2 else (168.0 if is_perfect else 156.0))
 	var outer = VfxNodeScript.new()
-	outer.setup_slash_arc(offset_pos, aim.angle(), 68.0 + float(tier) * 14.0, 1.75, 18.0 + float(tier) * 4.0, col, 1.0, 0.32)
+	outer.setup_slash_arc(offset_pos, aim.angle(), radius * 0.55, 2.8, 18.0 + float(tier) * 4.0, col, 1.0, 0.32)
 	parent.add_child(outer)
-	JuiceManager.spawn_shockwave(parent, offset_pos, 64.0 + float(tier) * 20.0, 7.5, col, 0.32)
-	JuiceManager.spawn_burst(parent, offset_pos, aim, col, 24 + tier * 4, 0.38, 1.55)
+	JuiceManager.spawn_shockwave(parent, offset_pos, radius, 8.5, col, 0.34)
+	JuiceManager.spawn_shockwave(parent, offset_pos, radius * 0.62, 5.0, spark_color, 0.25)
+	JuiceManager.spawn_burst(parent, offset_pos, aim, col, 26 + tier * 5, 0.38, 1.55)
 
 func play_pause_combo(parent: Node, origin: Vector2, aim: Vector2) -> void:
 	# 重锤节奏派生「三连地震波」：沿地面递进 3 圈熔岩冲击波！

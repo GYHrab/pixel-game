@@ -19,8 +19,12 @@ var _succeeded_this_cast: bool = false
 func is_active() -> bool:
 	return active_elapsed >= 0.0
 
+func get_effective_perfect_window() -> float:
+	var bonus = 0.04 if SaveManager.has_evo_node("cyber_1") else 0.0
+	return perfect_window + bonus
+
 func is_in_perfect_window() -> bool:
-	return active_elapsed >= 0.0 and active_elapsed <= perfect_window
+	return active_elapsed >= 0.0 and active_elapsed <= get_effective_perfect_window()
 
 func try_parry() -> bool:
 	if is_active() or cooldown_timer > 0.0:
@@ -45,7 +49,7 @@ func tick(delta: float) -> void:
 func evaluate_incoming(kind: String, source: Node) -> String:
 	if not is_active():
 		return "none"
-	var tier = "perfect" if active_elapsed <= perfect_window else "normal"
+	var tier = "perfect" if active_elapsed <= get_effective_perfect_window() else "normal"
 	_succeeded_this_cast = true
 	# 成功弹反立刻结束当前窗口并清零冷却，支持连续弹反连击！
 	active_elapsed = -1.0

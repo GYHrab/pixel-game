@@ -350,7 +350,8 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 					body.set_collision_mask_value(4, false)
 			_dash_timer = dash_duration
 			_dash_elapsed = 0.0
-			_dash_cd = dash_cooldown
+			var dash_red = body.loadout.get_dash_cd_reduction() if (body and "loadout" in body and body.loadout) else 0.0
+			_dash_cd = max(0.20, dash_cooldown - dash_red)
 			_dash_buffer_timer = 0.0
 			_grate_drop_hold = 0.0
 			_afterimage_timer = 0.0

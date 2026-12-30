@@ -1,6 +1,10 @@
 extends CharacterBody2D
 
 const ZeroJudgementUltScript = preload("res://skills/ZeroJudgementUlt.gd")
+const HammerQuakeSkillScript = preload("res://skills/HammerQuakeSkill.gd")
+const SpearFlurrySkillScript = preload("res://skills/SpearFlurrySkill.gd")
+const CyberOverdriveUltScript = preload("res://skills/CyberOverdriveUlt.gd")
+const FleshCataclysmUltScript = preload("res://skills/FleshCataclysmUlt.gd")
 
 signal tech_triggered(tech_name: String)
 signal player_died()
@@ -16,8 +20,12 @@ signal player_died()
 @onready var camera: Camera2D = $Camera2D
 @onready var col_shape: CollisionShape2D = $CollisionShape2D
 
-var evo_skill: SkillBase = null      # K 键进化路线技能插槽（3.5b 进化树动态插拔）
-var ultimate: UltimateBase = null    # U 键 100% 过载能量终极大招插槽（零耦合替换）
+var evo_skill: SkillBase = null        # K 键进化路线技能插槽（进化树动态插拔）
+var _synced_k_skill_id: String = ""    # 防止加进化点触发 save_changed 时误重建技能清空 CD
+var _weapon_i_skills: Dictionary = {}  # 三把武器各自的 I 键专属技能（切武器同步切换！）
+var _weapon_u_ults: Dictionary = {}    # 三把武器各自的 U 键专属终极大招（共享同一条过载能量槽！）
+var _active_i_weapon_id: String = ""
+var ultimate: UltimateBase = null      # 当前手持武器对应的 U 键终极大招
 var held_prop: Node2D = null         # E 键拾取的投掷物（《武士零》风格瓶子/飞刃）
 
 var body_size: Vector2 = Vector2(14, 22)
@@ -27,15 +35,18 @@ var _cam_lookahead: Vector2 = Vector2.ZERO
 var _swing_flash: float = 0.0
 var _hurt_invuln: float = 0.0
 var _current_aim: Vector2 = Vector2.RIGHT
+var last_damage_source: String = "未知伤害"
+var _ult_jump_buffer: float = 0.0
+var _ult_dash_buffer: float = 0.0
 
 func _ready() -> void:
 	add_to_group("player")
 	set_collision_mask_value(4, true)  # 启用单向穿透平台碰撞层
 	JuiceManager.register_camera(camera)
-	health.max_hp = 8
+	health.max_hp = LoadoutComponent.DEFAULT_BASE_MAX_HP
 	health.reset()
 	if loadout:
-		loadout.set_base_max_hp(8)
+		loadout.set_base_max_hp(LoadoutComponent.DEFAULT_BASE_MAX_HP)
 		loadout.first_equip_quote.connect(func(q: String): emit_signal("tech_triggered", q))
 		loadout.synergy_triggered.connect(func(s: String): emit_signal("tech_triggered", s))
 
@@ -61,12 +72,66 @@ func _ready() -> void:
 	health.died.connect(_on_player_died)
 	if innate_skill:
 		innate_skill.skill_cast.connect(_on_skill_cast)
+		_weapon_i_skills["katana"] = innate_skill
+	var hq = HammerQuakeSkillScript.new()
+	add_child(hq)
+	hq.skill_cast.connect(_on_skill_cast)
+	_weapon_i_skills["hammer"] = hq
+	var sf = SpearFlurrySkillScript.new()
+	add_child(sf)
+	sf.skill_cast.connect(_on_skill_cast)
+	_weapon_i_skills["spear"] = sf
 
-	# 默认装配 000 号终极大招「零号裁决」（U 键满能量释放）
-	ultimate = ZeroJudgementUltScript.new()
-	add_child(ultimate)
-	ultimate.ultimate_ready.connect(func(): emit_signal("tech_triggered", "★ 过载能量 100% — 按 [U] 释放「零号裁决」!"))
-	ultimate.ultimate_started.connect(func(n: String): emit_signal("tech_triggered", n))
+	# 三把武器各自绑定专属 U 键大招（共享同一条 100% 过载能量槽，满能量随时切武器选大招！）
+	var u_katana = ZeroJudgementUltScript.new()
+	u_katana.ult_name = "零号裁决"
+	add_child(u_katana)
+	_weapon_u_ults["katana"] = u_katana
+
+	var u_hammer = FleshCataclysmUltScript.new()
+	u_hammer.ult_name = "赤巢震岳"
+	add_child(u_hammer)
+	_weapon_u_ults["hammer"] = u_hammer
+
+	var u_spear = CyberOverdriveUltScript.new()
+	u_spear.ult_name = "曜石轨炮龙枪"
+	add_child(u_spear)
+	_weapon_u_ults["spear"] = u_spear
+
+	for u_inst in _weapon_u_ults.values():
+		u_inst.ultimate_ready.connect(func():
+			if ultimate == u_inst:
+				emit_signal("tech_triggered", "★ 过载能量 100%% — 按 [U] 释放「%s」!" % u_inst.ult_name)
+		)
+		u_inst.ultimate_started.connect(func(n: String):
+			emit_signal("tech_triggered", n)
+			if SaveManager.has_evo_node("flesh_3") and health and health.hp < health.max_hp:
+				health.hp = min(health.hp + 1, health.max_hp)
+		)
+
+	_sync_weapon_skills()
+
+	# 从 SaveManager 永久进化树自动挂载当前选定的 K 键主动进化技！
+	_sync_k_skill_from_save()
+	if not SaveManager.save_changed.is_connected(_sync_k_skill_from_save):
+		SaveManager.save_changed.connect(_sync_k_skill_from_save)
+
+func _sync_weapon_skills() -> void:
+	if combat == null:
+		return
+	var wid = combat.get_active_weapon_id()
+	if wid == _active_i_weapon_id and is_instance_valid(innate_skill) and is_instance_valid(ultimate):
+		return
+	# 大招正在演出中时暂不切换 ultimate 引用，防止演出中断
+	if is_instance_valid(ultimate) and ultimate.is_casting:
+		return
+	var shared_energy = ultimate.energy if is_instance_valid(ultimate) else 0.0
+	_active_i_weapon_id = wid
+	if _weapon_i_skills.has(wid):
+		innate_skill = _weapon_i_skills[wid]
+	if _weapon_u_ults.has(wid):
+		ultimate = _weapon_u_ults[wid]
+		ultimate.energy = shared_energy
 
 func set_evo_skill(new_skill: SkillBase) -> void:
 	if is_instance_valid(evo_skill):
@@ -76,11 +141,33 @@ func set_evo_skill(new_skill: SkillBase) -> void:
 		add_child(evo_skill)
 		evo_skill.skill_cast.connect(_on_skill_cast)
 
+func _sync_k_skill_from_save() -> void:
+	var kid = SaveManager.equipped_k_skill
+	if kid == "" or not SaveManager.is_k_skill_unlocked(kid):
+		if _synced_k_skill_id != "" or is_instance_valid(evo_skill):
+			_synced_k_skill_id = ""
+			set_evo_skill(null)
+		return
+	if kid == _synced_k_skill_id and is_instance_valid(evo_skill):
+		return
+	var kd = SkillTreeDB.get_k_skill_data(kid)
+	if kd.is_empty():
+		_synced_k_skill_id = ""
+		set_evo_skill(null)
+		return
+	var scr = load(kd["script_path"])
+	if scr:
+		_synced_k_skill_id = kid
+		var inst = scr.new()
+		set_evo_skill(inst)
+
 func notify_enemy_killed() -> void:
 	if innate_skill:
 		innate_skill.on_enemy_killed()
 	if evo_skill:
 		evo_skill.on_enemy_killed()
+	if loadout and loadout.has_kill_dash_refresh() and movement:
+		movement.refresh_air_mobility()
 
 func try_parry_incoming(kind: String, source: Node) -> String:
 	return parry.evaluate_incoming(kind, source)
@@ -94,23 +181,30 @@ func try_phase_evade() -> bool:
 func grant_invuln(duration: float) -> void:
 	_hurt_invuln = max(_hurt_invuln, duration)
 
-func receive_enemy_hit(amount: int, knockback: Vector2) -> void:
+func receive_enemy_hit(amount: int, knockback: Vector2, source: String = "近战") -> void:
 	if _hurt_invuln > 0.0:
 		return
+	last_damage_source = source
 	# 电容回充胸甲临时护盾优先抵挡伤害！
 	if loadout and loadout.try_absorb_shield():
 		_hurt_invuln = 0.45
 		JuiceManager.spawn_shockwave(get_parent(), global_position, 34.0, 3.5, Color(0.25, 0.95, 1.0), 0.18)
 		JuiceManager.play_parry_sfx(false)
-		emit_signal("tech_triggered", "电容护盾抵挡伤害!")
 		return
 	_hurt_invuln = 0.65
+	var burst_col = Color(1.0, 0.25, 0.35)
+	if source.find("毒") >= 0:
+		burst_col = Color(0.35, 1.0, 0.30)
+	elif source.find("狙") >= 0:
+		burst_col = Color(1.0, 0.92, 0.35)
 	health.take_damage(amount, knockback, true)
+	JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, burst_col, 10, 0.22, 1.1)
 	velocity = knockback
 	JuiceManager.hitstop(0.06)
 	JuiceManager.shake(6.5)
 	JuiceManager.play_hit_sfx(1, false)
-	emit_signal("tech_triggered", "受击! HP: %d/%d" % [max(health.hp, 0), health.max_hp])
+	if health.hp > 0 and health.hp <= 2:
+		emit_signal("tech_triggered", "低血警告! HP %d/%d" % [health.hp, health.max_hp])
 
 func _on_player_died(_pos: Vector2) -> void:
 	if sandbox_auto_heal:
@@ -154,6 +248,13 @@ func _physics_process(delta: float) -> void:
 			ultimate.add_energy(22.0 * delta)  # 练功沙盒自动快充，方便随时按 U 爽测大招！
 		ultimate.tick(delta)
 		if ultimate.is_casting:
+			var ult_real_dt = delta / max(Engine.time_scale, 0.01)
+			_ult_jump_buffer = max(0.0, _ult_jump_buffer - ult_real_dt)
+			_ult_dash_buffer = max(0.0, _ult_dash_buffer - ult_real_dt)
+			if jump_pressed:
+				_ult_jump_buffer = 0.22
+			if dash_pressed:
+				_ult_dash_buffer = 0.22
 			queue_redraw()
 			return
 		if ult_pressed:
@@ -165,11 +266,20 @@ func _physics_process(delta: float) -> void:
 			else:
 				emit_signal("tech_triggered", "过载能量不足 (%d%%)" % int(ultimate.energy))
 
+	# 消费大招演出结束前按下的跳/冲刺缓冲，防止演出收尾丢键
+	if _ult_jump_buffer > 0.0:
+		jump_pressed = true
+		_ult_jump_buffer = 0.0
+	if _ult_dash_buffer > 0.0:
+		dash_pressed = true
+		_ult_dash_buffer = 0.0
+
 	# E 键：拾取或投掷场景道具（不与箱子/武器架冲突）
 	if Input.is_action_just_pressed("interact"):
 		_handle_prop_interact(input_x)
 
-	_current_aim = _get_keyboard_aim(input_x)
+	# 蓄力期间或刚松手蓄力时启用全 8 方向精准瞄准（地面也能 W/W+D/S+D/S 全 8 方向蓄力出招！）
+	_current_aim = _get_8dir_aim(input_x) if (combat.is_charging or attack_held) else _get_keyboard_aim(input_x)
 
 	# 冲刺、弹反、技能或切武器随时可取消蓄力
 	if (dash_pressed or parry_pressed or innate_pressed or evo_pressed or switch_pressed) and combat.is_charging:
@@ -183,26 +293,39 @@ func _physics_process(delta: float) -> void:
 		parry.try_parry()
 	parry.tick(delta)
 
-	# I 键原生技能 & K 键进化技能（受赛博 2 件共振冷却加速）
+	# I 键武器专属技能 & U 键武器专属大招随武器同步切换（三把武器 I 技能冷却并行运转）
+	_sync_weapon_skills()
+	var real_delta = delta / max(Engine.time_scale, 0.01)
 	var cd_mult = loadout.get_cd_speed_mult() if loadout else 1.0
-	if innate_skill:
-		innate_skill.tick(delta * cd_mult)
-		if innate_pressed:
-			var aim8 = _get_8dir_aim(input_x)
-			if innate_skill.try_cast({"body": self, "aim": aim8}):
-				visual_scale = Vector2(1.55, 0.58)
+	for sk in _weapon_i_skills.values():
+		if is_instance_valid(sk):
+			sk.tick(real_delta * cd_mult)
+	if innate_skill and innate_pressed:
+		var aim8 = _get_8dir_aim(input_x)
+		if innate_skill.try_cast({"body": self, "aim": aim8}):
+			visual_scale = Vector2(1.55, 0.58)
 	if evo_skill:
-		evo_skill.tick(delta * cd_mult)
+		evo_skill.tick(real_delta * cd_mult)
 		if evo_pressed:
 			var aim8 = _get_8dir_aim(input_x)
 			if evo_skill.try_cast({"body": self, "aim": aim8}):
 				visual_scale = Vector2(1.45, 0.65)
 	elif evo_pressed:
-		emit_signal("tech_triggered", "K 进化技能槽 [0/6 未装配]")
+		emit_signal("tech_triggered", "K 进化技未解锁 — 回安全屋进化终端点亮")
 
-	combat.tick(delta, attack_pressed, attack_held, _current_aim)
-	# 蓄力期间由 MovementComponent 统一限制水平微调与空中缓降
-	movement.tick(delta, input_x, up_held, down_held, jump_pressed, jump_held, dash_pressed, combat.is_charging)
+	# 子弹时间（Shift+S 慢放）玩家独立时间流速补偿：敌人与子弹降至 0.28x，主角自身保持 ~0.64x 利落收割！
+	var p_dt = delta
+	if JuiceManager.is_in_slowmo() and not JuiceManager.is_in_hitstop():
+		p_dt = min(real_delta * 0.64, delta * 2.3)
+
+	# 同帧 Shift+J 优先判定冲刺斩：先跑 movement 触发冲刺与 notify_dashed()，再跑 combat 出冲刺突刺
+	if dash_pressed and attack_pressed:
+		movement.tick(p_dt, input_x, up_held, down_held, jump_pressed, jump_held, dash_pressed, combat.is_charging)
+		combat.tick(p_dt, attack_pressed, attack_held, _current_aim)
+	else:
+		combat.tick(p_dt, attack_pressed, attack_held, _current_aim)
+		# 蓄力期间由 MovementComponent 统一限制水平微调与空中缓降
+		movement.tick(p_dt, input_x, up_held, down_held, jump_pressed, jump_held, dash_pressed, combat.is_charging)
 
 	# 同步下蹲碰撞箱高度（脚底紧贴地面）
 	var rect_shape = col_shape.shape as RectangleShape2D
@@ -220,8 +343,8 @@ func _physics_process(delta: float) -> void:
 	var target_tilt = -movement.active_rope.sway_angle * 0.9 if is_instance_valid(movement.active_rope) else clamp(velocity.x / 1800.0, -0.22, 0.22)
 	visual_tilt = lerpf(visual_tilt, target_tilt, 18.0 * delta)
 
-	var target_ahead = Vector2(clamp(velocity.x * 0.14, -55.0, 55.0), clamp(velocity.y * 0.05, -20.0, 25.0))
-	_cam_lookahead = _cam_lookahead.lerp(target_ahead, 6.0 * delta)
+	var target_ahead = Vector2(clamp(velocity.x * 0.11, -38.0, 38.0), clamp(velocity.y * 0.04, -14.0, 18.0))
+	_cam_lookahead = _cam_lookahead.lerp(target_ahead, 6.5 * delta)
 	camera.position = _cam_lookahead
 
 	queue_redraw()
@@ -247,9 +370,10 @@ func _get_8dir_aim(input_x: float) -> Vector2:
 
 func _on_attack_hit(_target: Node, combo_step: int, is_kill: bool) -> void:
 	if ultimate:
-		ultimate.add_energy(ultimate.heavy_energy_gain if combo_step >= 3 else ultimate.hit_energy_gain)
+		var u_mult = (loadout.get_ult_charge_mult() if loadout else 1.0) * (1.25 if SaveManager.has_evo_node("cyber_3") else 1.0)
+		ultimate.add_energy((ultimate.heavy_energy_gain if combo_step >= 3 else ultimate.hit_energy_gain) * u_mult)
 		if is_kill:
-			ultimate.add_energy(ultimate.kill_energy_gain)
+			ultimate.add_energy(ultimate.kill_energy_gain * u_mult)
 	if is_kill:
 		notify_enemy_killed()
 
@@ -290,16 +414,19 @@ func _on_parry_normal(_kind: String, _source: Node) -> void:
 	visual_scale = Vector2(1.3, 0.78)
 	if loadout:
 		var extra_cd = loadout.on_any_parry()
-		if extra_cd > 0.0 and innate_skill:
-			innate_skill.reduce_cooldown(extra_cd)
+		if extra_cd > 0.0:
+			if innate_skill:
+				innate_skill.reduce_cooldown(extra_cd)
+			if evo_skill:
+				evo_skill.reduce_cooldown(extra_cd)
 	JuiceManager.hitstop(0.06)
 	JuiceManager.shake(4.5)
 	JuiceManager.spawn_shockwave(get_parent(), global_position, 34.0, 3.5, Color(0.35, 0.95, 1.0), 0.18)
 	JuiceManager.spawn_burst(get_parent(), global_position, _current_aim, Color(0.5, 0.98, 1.0), 10, 0.2)
 	JuiceManager.play_parry_sfx(false)
 	if ultimate:
-		ultimate.add_energy(ultimate.normal_parry_gain)
-	emit_signal("tech_triggered", "普通弹反 GUARD!")
+		var bonus_e = 10.0 if SaveManager.has_evo_node("cyber_1") else 0.0
+		ultimate.add_energy(ultimate.normal_parry_gain + bonus_e)
 
 func _on_parry_perfect(_kind: String, _source: Node) -> void:
 	# 精准弹反超高正反馈：下一次点J直出满蓄力重击 + 刷新冲刺/二段跳 + 强顿帧 + 金色冲击波 + 金属“叮！”
@@ -308,33 +435,31 @@ func _on_parry_perfect(_kind: String, _source: Node) -> void:
 	movement.refresh_air_mobility()
 	if innate_skill:
 		innate_skill.on_perfect_parry()
-		if loadout:
-			var extra_cd = loadout.on_any_parry()
-			if extra_cd > 0.0:
-				innate_skill.reduce_cooldown(extra_cd)
-	elif loadout:
-		loadout.on_any_parry()
 	if evo_skill:
 		evo_skill.on_perfect_parry()
+	if loadout:
+		var extra_cd = loadout.on_any_parry()
+		if extra_cd > 0.0:
+			if innate_skill:
+				innate_skill.reduce_cooldown(extra_cd)
+			if evo_skill:
+				evo_skill.reduce_cooldown(extra_cd)
 	JuiceManager.hitstop(0.13)
 	JuiceManager.shake(9.5)
 	JuiceManager.spawn_shockwave(get_parent(), global_position, 56.0, 6.0, Color(1.0, 0.9, 0.25), 0.25)
 	JuiceManager.spawn_burst(get_parent(), global_position, _current_aim, Color(1.0, 0.92, 0.3), 18, 0.3, 1.35)
 	JuiceManager.play_parry_sfx(true)
 	if ultimate:
-		ultimate.add_energy(ultimate.perfect_parry_gain)
-	emit_signal("tech_triggered", "精准弹反 PERFECT! 点J直出满蓄重击!")
+		var bonus_e = 10.0 if SaveManager.has_evo_node("cyber_1") else 0.0
+		ultimate.add_energy(ultimate.perfect_parry_gain + bonus_e)
 
 func _on_attack_started(combo_step: int, _aim: Vector2) -> void:
 	_swing_flash = 0.09
 	visual_scale = Vector2(1.38, 0.72) if combo_step == 3 else Vector2(1.22, 0.84)
-	if combo_step == 3:
-		emit_signal("tech_triggered", "三段重斩!")
 
 func _on_pogo_bounced() -> void:
 	movement.refresh_air_mobility()
 	visual_scale = Vector2(0.72, 1.38)
-	emit_signal("tech_triggered", "下劈弹跳 POGO!")
 
 func _on_charge_tier_reached(tier: int) -> void:
 	visual_scale = Vector2(1.16 + float(tier) * 0.08, 0.88 - float(tier) * 0.06)
@@ -342,23 +467,13 @@ func _on_charge_tier_reached(tier: int) -> void:
 	JuiceManager.spawn_shockwave(get_parent(), global_position, 18.0 + float(tier) * 10.0, 2.0 + float(tier), col, 0.16)
 	if tier == 3:
 		JuiceManager.shake(2.5)
-		emit_signal("tech_triggered", "3段满蓄 MAX! 立刻松开J完美爆发!")
-	elif tier == 2:
-		emit_signal("tech_triggered", "2段蓄力!")
-	else:
-		emit_signal("tech_triggered", "1段蓄力")
 
-func _on_charge_released(tier: int, is_perfect: bool, _aim: Vector2) -> void:
+func _on_charge_released(tier: int, _is_perfect: bool, _aim: Vector2) -> void:
 	_swing_flash = 0.12 + float(tier) * 0.03
 	visual_scale = Vector2(1.32 + float(tier) * 0.1, 0.78 - float(tier) * 0.05)
-	if is_perfect:
-		emit_signal("tech_triggered", "3段完美爆发斩 PERFECT MAX!")
-	else:
-		emit_signal("tech_triggered", "%d段蓄力斩!" % tier)
 
 func _on_charge_expired() -> void:
 	visual_scale = Vector2(0.9, 1.05)
-	emit_signal("tech_triggered", "蓄力超时消散")
 
 func _on_jumped(is_double: bool) -> void:
 	visual_scale = Vector2(0.74, 1.32)
@@ -371,7 +486,6 @@ func _on_bhopped(_speed: float) -> void:
 	visual_scale = Vector2(0.7, 1.38)
 	JuiceManager.spawn_burst(get_parent(), global_position + Vector2(0, 10), Vector2.DOWN, Color(1.0, 0.9, 0.25), 10, 0.22)
 	JuiceManager.shake(2.0)
-	emit_signal("tech_triggered", "连跳保速 B-HOP!")
 
 func _on_wall_jumped(normal: Vector2, is_boosted: bool) -> void:
 	visual_scale = Vector2(0.7, 1.35)
@@ -381,7 +495,6 @@ func _on_wall_jumped(normal: Vector2, is_boosted: bool) -> void:
 		loadout.trigger_spring_shockwave(get_parent(), global_position)
 	if is_boosted:
 		JuiceManager.shake(2.5)
-		emit_signal("tech_triggered", "超速蹬墙 WALL BOOST!")
 
 func _on_dashed(dir: Vector2) -> void:
 	visual_scale = Vector2(0.72, 1.42) if abs(dir.y) > abs(dir.x) else Vector2(1.42, 0.68)
@@ -393,11 +506,8 @@ func _on_phase_dashed(dir: Vector2) -> void:
 	combat.notify_dashed()
 	JuiceManager.spawn_burst(get_parent(), global_position + Vector2(0, 6), -dir, Color(0.7, 0.38, 1.0), 10, 0.22)
 
-func _on_weapon_switched(weapon_id: String, is_cancel_entry: bool) -> void:
+func _on_weapon_switched(_weapon_id: String, _is_cancel_entry: bool) -> void:
 	visual_scale = Vector2(1.3, 0.8)
-	if not is_cancel_entry:
-		var w = WeaponDB.get_weapon(weapon_id)
-		emit_signal("tech_triggered", "切换武器 [%s]" % w["name"])
 
 func _on_phase_evaded() -> void:
 	# Shift+S 极限闪避成功：触发酷炫子弹时间慢放（超频反应眼延长至 0.85s）+ 紫色冲击波 + 返还 50% 冲刺 CD！
@@ -409,13 +519,11 @@ func _on_phase_evaded() -> void:
 	JuiceManager.play_phase_sfx()
 	if ultimate:
 		ultimate.add_energy(ultimate.phase_evade_gain)
-	emit_signal("tech_triggered", "极限瞬身 慢放! (冲刺CD-50%)")
 
 func _on_dash_jumped(dir: Vector2) -> void:
 	visual_scale = Vector2(1.45, 0.68)
 	JuiceManager.spawn_burst(get_parent(), global_position + Vector2(0, 10), -dir + Vector2.UP, Color(1.0, 0.95, 0.35), 12, 0.24)
 	JuiceManager.shake(2.8)
-	emit_signal("tech_triggered", "冲刺跳 DASH JUMP!")
 
 func _on_landed(impact_speed: float) -> void:
 	var squash = clamp(impact_speed / 500.0, 0.12, 0.35)
@@ -425,7 +533,6 @@ func _on_landed(impact_speed: float) -> void:
 func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, visual_tilt, Vector2.ONE)
 	var sz = Vector2(body_size.x * visual_scale.x, body_size.y * visual_scale.y)
-	var top_left = Vector2(-sz.x * 0.5, body_size.y * 0.5 - sz.y)
 	var f = movement.facing
 
 	# ===== 000号 剧本剪影（蓝白条纹病号服 + 炸毛遮眼黑发 + 发黄腕带飘带 + 赤脚） =====
@@ -497,7 +604,7 @@ func _draw() -> void:
 		else:
 			# 3段满蓄：耀眼金白爆发辉光 + 外圈脉冲光环（完美窗口额外增亮闪白；临近 2s 超时快闪预警）
 			var perf = combat.is_charge_perfect_window()
-			var warn_flicker = (not combat.is_charge_expiring_soon()) or (int(Time.get_ticks_msec() / 60) % 2 == 0)
+			var warn_flicker = (not combat.is_charge_expiring_soon()) or (int(float(Time.get_ticks_msec()) / 60.0) % 2 == 0)
 			if warn_flicker:
 				var glow_a = (0.42 if perf else 0.30) + pulse * 0.12
 				draw_circle(Vector2.ZERO, 24.0 + pulse * 4.0, Color(1.0, 0.94, 0.45, glow_a))
@@ -542,11 +649,20 @@ func _draw() -> void:
 		blade_len += 2.0
 		blade_w += 0.6
 
-	if w_data["is_hammer"]:
+	var w_style = str(w_data.get("style", "katana"))
+	if w_style == "hammer":
 		# 重型拆解锤造型：金属长柄 + 厚重矩形大锤头
 		draw_line(_current_aim * 4.0, _current_aim * (blade_len - 4.0), Color(0.75, 0.8, 0.86), 2.4)
 		var head_center = _current_aim * blade_len
 		var perp = Vector2(-_current_aim.y, _current_aim.x)
 		draw_line(head_center - perp * 6.5, head_center + perp * 6.5, blade_col, 6.5)
+	elif w_style == "spear":
+		# 脊柱穿刺枪造型：修长贯穿枪杆 + 锐利菱形翠青枪头
+		draw_line(-_current_aim * 5.0, _current_aim * (blade_len - 7.0), Color(0.72, 0.80, 0.86), 1.8)
+		var tip = _current_aim * (blade_len + 3.0)
+		var base = _current_aim * (blade_len - 8.0)
+		var mid = _current_aim * (blade_len - 4.0)
+		var perp_s = Vector2(-_current_aim.y, _current_aim.x)
+		draw_colored_polygon(PackedVector2Array([tip, mid + perp_s * 3.6, base, mid - perp_s * 3.6]), blade_col)
 	else:
 		draw_line(_current_aim * 4.0, _current_aim * blade_len, blade_col, blade_w)

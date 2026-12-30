@@ -22,6 +22,9 @@ var _respawn_timer: float = 0.0
 var _hitstun_timer: float = 0.0
 var _juggle_timer: float = 0.0       # 被挑飞浮空计时（期间低重力滞空，方便玩家跳起接空中连段！）
 var _spike_down_active: bool = false # 被空中 S+J 扣杀砸地状态（触地爆冲击波！）
+var _homerun_timer: float = 0.0      # 重锤高阶进化「全垒打」炮弹横飞状态（撞怪连带击飞、撞墙爆炸！）
+var _homerun_dir: float = 0.0
+var _homerun_hit_set: Dictionary = {}
 var _stun_timer: float = 0.0
 var _patrol_dir: float = 1.0
 var _patrol_timer: float = 0.0
@@ -55,26 +58,33 @@ func _ready() -> void:
 func _init_archetype() -> void:
 	if is_heavy:
 		body_size = Vector2(20, 28)
-		health.max_hp = 5
-		health.knockback_resist = 1.6
+		health.max_hp = 12
+		health.knockback_resist = 1.75
 		shield_intact = true
-		_windup_duration = 0.50
+		_windup_duration = 0.48
 	elif is_ranged:
 		body_size = Vector2(14, 22)
-		health.max_hp = 3
+		health.max_hp = 5
 		health.knockback_resist = 1.0
 		shield_intact = false
-		_windup_duration = 0.96  # 前 0.74s 红线追踪，最后 0.22s 白金线锁死预警！
+		_windup_duration = 0.92  # 前 0.70s 红线追踪，最后 0.22s 白金线锁死霸体预警！
 	else:
 		body_size = Vector2(14, 22)
-		health.max_hp = 3
+		health.max_hp = 6
 		health.knockback_resist = 1.0
 		shield_intact = false
-		_windup_duration = 0.34
+		_windup_duration = 0.32
 	health.reset()
 	_alerted = false
 	_sniper_locked = false
 	_combo_followup_left = 0
+
+func has_hyper_armor() -> bool:
+	if _stun_timer > 0.0:
+		return false
+	# 只有带盾（且护盾尚未被击碎）的敌人出招前摇才带霸体！
+	# 不带盾的刀手、狙击手，以及盾牌被蓄力/弹反砸碎后的重装兵均无霸体！
+	return shield_intact and _windup_timer > 0.0
 
 func get_health() -> HealthComponent:
 	return health
@@ -145,10 +155,29 @@ func apply_aerial_spike(spike_vx: float, spike_vy: float = 640.0) -> void:
 	health.visual_scale = Vector2(0.65, 1.48)
 	queue_redraw()
 
+func apply_homerun_flight(dir_x: float) -> void:
+	# 血肉树 3 阶「重锤全垒打」：把敌人当炮弹轰飞，撞翻沿途其他怪并在撞实墙时轰然爆裂！
+	_homerun_dir = sign(dir_x) if abs(dir_x) > 0.05 else -facing
+	_homerun_timer = 0.46
+	_homerun_hit_set.clear()
+	_juggle_timer = 0.0
+	_hitstun_timer = max(_hitstun_timer, 0.55)
+	_windup_timer = 0.0
+	if is_on_floor():
+		global_position.y -= 3.0
+	velocity = Vector2(_homerun_dir * 540.0, -95.0)
+	health.visual_scale = Vector2(1.55, 0.58)
+	queue_redraw()
+
 func _on_damaged(_amount: int, knockback: Vector2, is_heavy_hit: bool) -> void:
 	_alerted = true
+	if has_hyper_armor() and not is_heavy_hit:
+		# 霸体抗打断：照常扣血，但不中断出招前摇也不产生击退硬直！
+		JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, Color(1.0, 0.92, 0.42), 6, 0.16, 0.9)
+		queue_redraw()
+		return
 	velocity = knockback
-	_hitstun_timer = 0.26 if is_heavy_hit else 0.14
+	_hitstun_timer = 0.24 if is_heavy_hit else 0.12
 	if is_heavy_hit:
 		_windup_timer = 0.0
 		_combo_followup_left = 0
@@ -159,11 +188,13 @@ func _on_died(_pos: Vector2) -> void:
 	visible = false
 	_windup_timer = 0.0
 	_stun_timer = 0.0
+	_homerun_timer = 0.0
 	_sniper_locked = false
 	$CollisionShape2D.set_deferred("disabled", true)
 	if auto_respawn:
 		_respawn_timer = respawn_delay
 	else:
+		# 击杀不再逐只即时写档刷 EP，统一在关卡结算（通关/死亡里程碑）发放，彻底堵死出门刷怪按 R 无限刷点！
 		queue_free()
 
 func _physics_process(delta: float) -> void:
@@ -204,6 +235,33 @@ func _physics_process(delta: float) -> void:
 	_jump_cd = max(0.0, _jump_cd - delta)
 	_evade_cd = max(0.0, _evade_cd - delta)
 
+	# 重锤高阶进化「全垒打」炮弹横飞判定（撞怪保龄球连锁 + 撞实墙大爆炸！）
+	if _homerun_timer > 0.0:
+		_homerun_timer -= delta
+		velocity.x = _homerun_dir * 520.0
+		JuiceManager.spawn_afterimage(get_parent(), global_position, body_size, Color(1.0, 0.45, 0.18), 0.12)
+		for other in get_tree().get_nodes_in_group("enemies"):
+			if other == self or not is_instance_valid(other) or _homerun_hit_set.has(other):
+				continue
+			if other.has_method("get_health") and not other.get_health().is_dead:
+				if other.global_position.distance_to(global_position) <= 30.0:
+					_homerun_hit_set[other] = true
+					if other.has_method("check_front_shield"):
+						other.check_front_shield(global_position, true)
+					other.get_health().take_damage(3, Vector2(_homerun_dir * 260.0, -220.0), true)
+					JuiceManager.spawn_burst(get_parent(), other.global_position, Vector2(_homerun_dir, -0.5), Color(1.0, 0.72, 0.25), 12, 0.22, 1.2)
+		move_and_slide()
+		if is_on_wall() and not health.is_dead:
+			_homerun_timer = 0.0
+			JuiceManager.spawn_shockwave(get_parent(), global_position, 74.0, 6.5, Color(1.0, 0.35, 0.18), 0.28)
+			JuiceManager.spawn_burst(get_parent(), global_position, Vector2(-_homerun_dir, -0.3), Color(1.0, 0.85, 0.3), 20, 0.30, 1.4)
+			JuiceManager.hitstop(0.08)
+			JuiceManager.shake(9.5)
+			JuiceManager.play_door_break_sfx()
+			health.take_damage(4, Vector2(-_homerun_dir * 160.0, -180.0), true)
+		queue_redraw()
+		return
+
 	# 眩晕态
 	if _stun_timer > 0.0:
 		_stun_timer = max(0.0, _stun_timer - delta)
@@ -222,6 +280,15 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var player = _get_player()
+	# 玩家死亡后立刻停止追击、蓄力与红线锁定
+	if player != null and "health" in player and player.health and player.health.is_dead:
+		_windup_timer = 0.0
+		_combo_followup_left = 0
+		_sniper_locked = false
+		velocity.x = move_toward(velocity.x, 0.0, 900.0 * delta)
+		move_and_slide()
+		queue_redraw()
+		return
 	var can_see = player != null and _can_detect_player(player)
 	if can_see:
 		_alerted = true
@@ -233,10 +300,11 @@ func _physics_process(delta: float) -> void:
 		if is_ranged and player != null:
 			# 红线狙击手：前 0.74s 持续追踪目标，最后 0.22s 锁死激光变白金线预警！
 			if _windup_timer > 0.22:
-				if not _has_line_of_sight(player):
-					# 玩家躲进掩体：中断瞄准！
+				if _is_in_fog() or not _has_line_of_sight(player):
+					# 玩家躲进掩体或身处迷雾：中断瞄准！
 					_windup_timer = 0.0
 					_attack_cd = 0.45
+					_sniper_locked = false
 					move_and_slide()
 					queue_redraw()
 					return
@@ -300,9 +368,10 @@ func _physics_process(delta: float) -> void:
 		queue_redraw()
 		return
 
-	# 未警戒时平稳巡逻
+	# 未警戒时平稳巡逻（主动避开毒池边缘，不往毒里走）
 	_patrol_timer += delta
-	if _patrol_timer > 2.0 or is_on_wall():
+	var next_step = global_position + Vector2(_patrol_dir * 18.0, body_size.y * 0.5)
+	if _patrol_timer > 2.0 or is_on_wall() or _point_in_hazard_pool(next_step):
 		_patrol_dir = -_patrol_dir
 		facing = _patrol_dir
 		_patrol_timer = 0.0
@@ -350,7 +419,8 @@ func _fire_attack(player: Node2D) -> void:
 					was_parried = true
 				elif player.has_method("receive_enemy_hit"):
 					var dmg = 2 if is_heavy else 1
-					player.receive_enemy_hit(dmg, _aim_dir * (270.0 if is_heavy else 210.0) + Vector2(0, -135.0))
+					var src = "持盾重装近战" if is_heavy else "刀手近战"
+					player.receive_enemy_hit(dmg, _aim_dir * (270.0 if is_heavy else 210.0) + Vector2(0, -135.0), src)
 
 		# 激进刀手第 2 连斩追击！
 		if not is_heavy and _combo_followup_left > 0 and not was_parried:
@@ -364,7 +434,22 @@ func _fire_attack(player: Node2D) -> void:
 		else:
 			_attack_cd = 1.45 if is_heavy else 0.95
 
+func _is_in_fog() -> bool:
+	var pnode = get_parent()
+	if pnode != null and pnode.has_method("is_point_in_unrevealed_fog"):
+		return pnode.is_point_in_unrevealed_fog(global_position)
+	return false
+
+func _point_in_hazard_pool(pt: Vector2) -> bool:
+	for pool in get_tree().get_nodes_in_group("hazard_pools"):
+		if is_instance_valid(pool) and pool.has_method("get_pool_rect"):
+			if pool.get_pool_rect().grow(6.0).has_point(pt):
+				return true
+	return false
+
 func _can_detect_player(player: Node2D) -> bool:
+	if _is_in_fog():
+		return false
 	var max_sight = 430.0 if is_ranged else 290.0
 	var to_p = player.global_position - global_position
 	if to_p.length() > max_sight or abs(to_p.y) > 190.0:
@@ -472,7 +557,14 @@ func _draw() -> void:
 			var a = t + i * (TAU / 3.0)
 			draw_circle(Vector2(cos(a) * 10.0, top_left.y - 7.0 + sin(a) * 2.5), 2.0, Color(1.0, 0.92, 0.25))
 
-	if health.show_hp_bar:
-		var bar_w = sz.x + 8.0
-		draw_rect(Rect2(-bar_w * 0.5, top_left.y - 8.0, bar_w, 3.0), Color(0.15, 0.15, 0.2))
-		draw_rect(Rect2(-bar_w * 0.5, top_left.y - 8.0, bar_w * health.hp_ratio(), 3.0), Color(1.0, 0.3, 0.35))
+	# 霸体金白厚描边 + 顶部菱形强韧徽标（一眼提示：不可轻击打断，请弹反/蓄力破韧/瞬身躲！）
+	if has_hyper_armor():
+		var hpulse = 0.65 + 0.35 * sin(Time.get_ticks_msec() * 0.025)
+		draw_rect(Rect2(top_left - Vector2(2.0, 2.0), sz + Vector2(4.0, 4.0)), Color(1.0, 0.92, 0.38, 0.92 * hpulse), false, 2.0)
+		var apex = Vector2(0.0, top_left.y - 14.0)
+		draw_colored_polygon(PackedVector2Array([
+			apex + Vector2(0, -4.5),
+			apex + Vector2(4.0, 0),
+			apex + Vector2(0, 4.5),
+			apex + Vector2(-4.0, 0)
+		]), Color(1.0, 0.96, 0.55, 0.95))

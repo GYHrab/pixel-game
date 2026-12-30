@@ -65,6 +65,8 @@ func setup(movement: MovementComponent, combat: CombatComponent, parry: ParryCom
 	_build_ui()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not OS.is_debug_build():
+		return
 	if event.is_action_pressed("toggle_dev_panel"):
 		visible = not visible
 
@@ -163,6 +165,8 @@ func _add_slider(parent_box: VBoxContainer, target: Object, p: Dictionary) -> vo
 	slider.value = init_val
 	slider.value_changed.connect(func(v: float):
 		target.set(key, v)
+		if target == _combat:
+			_combat.dev_overrides[key] = v
 		lbl.text = "%s: %.2f" % [p["label"], v]
 	)
 	row.add_child(lbl)
@@ -184,6 +188,8 @@ func _add_toggle(parent_box: VBoxContainer, target: Object, key: String, label_t
 	_defaults.append({"target": target, "key": key, "val": init_val, "control": chk})
 
 func _reset_defaults() -> void:
+	if _combat != null:
+		_combat.dev_overrides.clear()
 	for item in _defaults:
 		item["target"].set(item["key"], item["val"])
 		var ctrl = item["control"]

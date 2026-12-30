@@ -55,9 +55,6 @@ func smash(dir_x: float) -> void:
 	if stunned_any:
 		JuiceManager.hitstop(0.09)
 		JuiceManager.shake(9.0)
-		for p in get_tree().get_nodes_in_group("player"):
-			if is_instance_valid(p) and p.has_signal("tech_triggered"):
-				p.emit_signal("tech_triggered", "破门撞晕 DOOR BASH!")
 
 	queue_free()
 

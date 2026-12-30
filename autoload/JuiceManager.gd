@@ -14,11 +14,16 @@ var show_damage_numbers: bool = false
 var sfx_enabled: bool = true
 
 var _camera: Camera2D = null
-var _shake_strength: float = 0.0
-var _shake_decay: float = 38.0
+var _trauma: float = 0.0
+const MAX_SHAKE_OFFSET: float = 8.4   # 震屏幅度较旧版线性抖动收敛 ~40%，搭配 Trauma² 平方衰减厚重不晕屏
+const TRAUMA_DECAY: float = 2.65
 var _hitstop_timer: float = 0.0
 var _slowmo_timer: float = 0.0
 var _slowmo_scale: float = 0.28
+
+# VFX 对象池（消除高频残影/火花每帧 new + queue_free 的 GC 抖动！）
+var _vfx_pool: Array[Node2D] = []
+const MAX_VFX_POOL: int = 96
 
 # 纯代码合成的分层音效缓存（低频重击 + 中频碎裂 + 高频刀风 + 金属弹反）
 var _sfx_swing: AudioStreamWAV = null
@@ -37,11 +42,35 @@ var _audio_idx: int = 0
 
 func _ready() -> void:
 	_build_procedural_sfx()
-	for i in range(6):
+	for i in range(12):
 		var p = AudioStreamPlayer.new()
 		p.volume_db = -8.0
 		add_child(p)
 		_audio_pool.append(p)
+
+func _acquire_vfx() -> Node2D:
+	while not _vfx_pool.is_empty():
+		var n = _vfx_pool.pop_back()
+		if is_instance_valid(n):
+			n.visible = true
+			n.set_process(true)
+			n.z_index = 0
+			return n
+	var fresh = VfxNodeScript.new()
+	fresh.pooled = true
+	return fresh
+
+func recycle_vfx(node: Node2D) -> void:
+	if not is_instance_valid(node):
+		return
+	if node.get_parent():
+		node.get_parent().remove_child(node)
+	if _vfx_pool.size() < MAX_VFX_POOL:
+		node.visible = false
+		node.set_process(false)
+		_vfx_pool.append(node)
+	else:
+		node.queue_free()
 
 func register_camera(cam: Camera2D) -> void:
 	_camera = cam
@@ -61,6 +90,9 @@ func trigger_slowmo(duration: float = 0.42, scale_val: float = 0.28) -> void:
 	if _hitstop_timer <= 0.0:
 		Engine.time_scale = _slowmo_scale
 
+func is_in_hitstop() -> bool:
+	return _hitstop_timer > 0.0
+
 func is_in_slowmo() -> bool:
 	return _slowmo_timer > 0.0
 
@@ -68,33 +100,35 @@ func shake(amount: float) -> void:
 	var eff = amount * shake_mult
 	if eff <= 0.0:
 		return
-	_shake_strength = max(_shake_strength, eff)
+	# 将旧版 1..14 强度平滑映射进 0..1 Trauma 空间，采用 Trauma² 平方曲线输出偏移
+	var add_t = clamp(eff / 13.5, 0.04, 0.85)
+	_trauma = clamp(max(_trauma, add_t * 0.85) + add_t * 0.30, 0.0, 1.0)
 
 func spawn_afterimage(parent: Node, pos: Vector2, size: Vector2, col: Color, duration: float = 0.16) -> void:
 	if not is_instance_valid(parent):
 		return
-	var vfx = VfxNodeScript.new()
+	var vfx = _acquire_vfx()
 	vfx.setup_afterimage(pos, size, col, duration)
 	parent.add_child(vfx)
 
 func spawn_burst(parent: Node, pos: Vector2, dir: Vector2, col: Color, count: int = 8, duration: float = 0.22, speed_mult: float = 1.0) -> void:
 	if not is_instance_valid(parent):
 		return
-	var vfx = VfxNodeScript.new()
+	var vfx = _acquire_vfx()
 	vfx.setup_burst(pos, dir, col, count, duration, speed_mult)
 	parent.add_child(vfx)
 
 func spawn_shockwave(parent: Node, pos: Vector2, max_r: float, width: float, col: Color, duration: float = 0.18) -> void:
 	if not is_instance_valid(parent):
 		return
-	var vfx = VfxNodeScript.new()
+	var vfx = _acquire_vfx()
 	vfx.setup_shockwave(pos, max_r, width, col, duration)
 	parent.add_child(vfx)
 
 func spawn_damage_number(parent: Node, pos: Vector2, amount: int, is_heavy: bool) -> void:
 	if not show_damage_numbers or not is_instance_valid(parent):
 		return
-	var vfx = VfxNodeScript.new()
+	var vfx = _acquire_vfx()
 	var col = Color(1.0, 0.85, 0.25) if is_heavy else Color(1.0, 1.0, 1.0)
 	vfx.setup_floating_text(pos, str(amount), col, 14 if is_heavy else 11, 0.45)
 	parent.add_child(vfx)
@@ -178,13 +212,14 @@ func _process(delta: float) -> void:
 		Engine.time_scale = 1.0
 
 	if is_instance_valid(_camera):
-		if _shake_strength > 0.0:
+		if _trauma > 0.0:
+			var mag = (_trauma * _trauma) * MAX_SHAKE_OFFSET
 			_camera.offset = Vector2(
-				randf_range(-_shake_strength, _shake_strength),
-				randf_range(-_shake_strength, _shake_strength)
+				randf_range(-mag, mag),
+				randf_range(-mag, mag)
 			)
-			_shake_strength = move_toward(_shake_strength, 0.0, _shake_decay * delta)
-		else:
+			_trauma = move_toward(_trauma, 0.0, TRAUMA_DECAY * real_delta)
+		elif _camera.offset != Vector2.ZERO:
 			_camera.offset = Vector2.ZERO
 
 # ===== 纯代码生成分层打击音效（低频重击 + 中频碎裂 + 高频风声） =====

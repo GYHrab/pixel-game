@@ -73,7 +73,7 @@ func _physics_process(delta: float) -> void:
 						p.try_phase_evade()
 					continue
 				if p.has_method("receive_enemy_hit"):
-					p.receive_enemy_hit(damage, velocity.normalized() * 180.0 + Vector2(0, -100.0))
+					p.receive_enemy_hit(damage, velocity.normalized() * 180.0 + Vector2(0, -100.0), "狙击手")
 				JuiceManager.spawn_burst(get_parent(), global_position, -velocity.normalized(), _get_color(), 8, 0.2)
 				queue_free()
 				return
