@@ -363,6 +363,9 @@ func tick(delta: float, attack_pressed: bool, attack_held: bool, aim_dir: Vector
 					_charge_spark_timer = 0.10 if charge_tier >= 3 else 0.16
 
 func _execute_attack(aim_dir: Vector2) -> void:
+	# 普攻出手立刻撤掉尚未触发的弹反架势并结算冷却（防普攻取消弹反后摇 / 边砍边防反）
+	if body and "parry" in body and body.parry and body.parry.has_method("cancel_for_attack"):
+		body.parry.cancel_for_attack()
 	# 1. 精准弹反派生：直接瞬发满蓄力重击！
 	if _counter_max_charge_timer > 0.0:
 		_counter_max_charge_timer = 0.0
@@ -665,8 +668,8 @@ func _execute_pause_combo(aim: Vector2) -> void:
 	else:
 		# 太刀节奏派生：「剑鞘拼刀斩」（自带 0.14s 自动弹反窗口 + 宽弧 3 伤斩！）
 		emit_signal("combo_tech_triggered", "节奏派生·剑鞘拼刀斩!")
-		if "parry" in body and body.parry:
-			body.parry.active_elapsed = 0.0  # 进攻自带精准弹反窗口！
+		if "parry" in body and body.parry and body.parry.cooldown_timer <= 0.0:
+			body.parry.active_elapsed = 0.0  # 进攻自带精准弹反窗口（受冷却约束，绝不绕过 CD）
 		_hit_world_props(85.0, aim)
 		var hit_any = false
 		for enemy in get_tree().get_nodes_in_group("enemies"):

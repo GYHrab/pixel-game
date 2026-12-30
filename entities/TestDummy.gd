@@ -33,16 +33,19 @@ var _alerted: bool = false
 # 持盾防暴兵专属状态
 var shield_intact: bool = false
 
-# 攻击状态机（刀手2连斩 / 持盾重砸 / 狙击手红线锁定）
-var _attack_cd: float = 0.7
+# 攻击状态机（刀手2连斩 / 持盾重砸 / 狙击手红线锁定 + 防无脑平A反制）
+var _attack_cd: float = 0.55
 var _windup_timer: float = 0.0
-var _windup_duration: float = 0.36
+var _windup_duration: float = 0.30
 var _combo_followup_left: int = 0
 var _aim_dir: Vector2 = Vector2.LEFT
 var _sniper_locked: bool = false
 var _sniper_lock_point: Vector2 = Vector2.ZERO
 var _jump_cd: float = 0.0
 var _evade_cd: float = 0.0
+var _light_hit_streak: int = 0
+var _light_streak_reset: float = 0.0
+var _counter_poise_timer: float = 0.0
 
 const GRAVITY: float = 1150.0
 
@@ -58,33 +61,35 @@ func _ready() -> void:
 func _init_archetype() -> void:
 	if is_heavy:
 		body_size = Vector2(20, 28)
-		health.max_hp = 12
-		health.knockback_resist = 1.75
+		health.max_hp = 14
+		health.knockback_resist = 1.85
 		shield_intact = true
-		_windup_duration = 0.48
+		_windup_duration = 0.42
 	elif is_ranged:
-		body_size = Vector2(14, 22)
-		health.max_hp = 5
-		health.knockback_resist = 1.0
-		shield_intact = false
-		_windup_duration = 0.92  # 前 0.70s 红线追踪，最后 0.22s 白金线锁死霸体预警！
-	else:
 		body_size = Vector2(14, 22)
 		health.max_hp = 6
 		health.knockback_resist = 1.0
 		shield_intact = false
-		_windup_duration = 0.32
+		_windup_duration = 0.80  # 前 0.58s 红线追踪，最后 0.22s 白金线锁死预警！
+	else:
+		body_size = Vector2(14, 22)
+		health.max_hp = 8
+		health.knockback_resist = 1.0
+		shield_intact = false
+		_windup_duration = 0.28
 	health.reset()
 	_alerted = false
 	_sniper_locked = false
 	_combo_followup_left = 0
+	_light_hit_streak = 0
+	_light_streak_reset = 0.0
+	_counter_poise_timer = 0.0
 
 func has_hyper_armor() -> bool:
 	if _stun_timer > 0.0:
 		return false
-	# 只有带盾（且护盾尚未被击碎）的敌人出招前摇才带霸体！
-	# 不带盾的刀手、狙击手，以及盾牌被蓄力/弹反砸碎后的重装兵均无霸体！
-	return shield_intact and _windup_timer > 0.0
+	# 1) 带盾重装兵出招前摇霸体；2) 防无脑轻击连打的瞬间反制霸体（短促金光提示，逼迫玩家弹反/闪避/重击破防）
+	return (shield_intact and _windup_timer > 0.0) or _counter_poise_timer > 0.0
 
 func get_health() -> HealthComponent:
 	return health
@@ -171,18 +176,73 @@ func apply_homerun_flight(dir_x: float) -> void:
 
 func _on_damaged(_amount: int, knockback: Vector2, is_heavy_hit: bool) -> void:
 	_alerted = true
+	_alert_nearby_squad()
 	if has_hyper_armor() and not is_heavy_hit:
 		# 霸体抗打断：照常扣血，但不中断出招前摇也不产生击退硬直！
 		JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, Color(1.0, 0.92, 0.42), 6, 0.16, 0.9)
 		queue_redraw()
 		return
-	velocity = knockback
-	_hitstun_timer = 0.24 if is_heavy_hit else 0.12
 	if is_heavy_hit:
+		# 重击 / 蓄力 / 技能打断并重置轻击反制计数（鼓励用真实连段与重击终结，而非无脑狂按 J！）
+		_light_hit_streak = 0
+		_counter_poise_timer = 0.0
+		velocity = knockback
+		_hitstun_timer = 0.24
 		_windup_timer = 0.0
 		_combo_followup_left = 0
 		_sniper_locked = false
+		queue_redraw()
+		return
+
+	# 轻击命中累计：连续吃 3 刀轻击（未被眩晕/挑飞）立刻触发防无脑平A反制！
+	if _stun_timer <= 0.0 and _juggle_timer <= 0.0:
+		_light_hit_streak += 1
+		_light_streak_reset = 1.15
+		var threshold = 4 if is_heavy else 3
+		if _light_hit_streak >= threshold:
+			_light_hit_streak = 0
+			_trigger_anti_mash_counter()
+			queue_redraw()
+			return
+
+	velocity = knockback
+	_hitstun_timer = 0.11
 	queue_redraw()
+
+func _trigger_anti_mash_counter() -> void:
+	var player = _get_player()
+	var dir_x = facing
+	if player != null and is_instance_valid(player):
+		var dx = player.global_position.x - global_position.x
+		if abs(dx) > 2.0:
+			dir_x = sign(dx)
+	facing = dir_x
+	_hitstun_timer = 0.0
+	if is_ranged:
+		# 红线狙击手吃满轻击后立刻后跳拉开并缩短下一次锁定冷却
+		velocity = Vector2(-dir_x * 265.0, -235.0)
+		_evade_cd = 1.2
+		_attack_cd = min(_attack_cd, 0.28)
+		JuiceManager.spawn_burst(get_parent(), global_position, Vector2(-dir_x, -0.4), Color(0.85, 0.45, 1.0), 10, 0.18, 1.0)
+	else:
+		# 刀手 / 破盾重装兵：短促金光霸体 + 立刻反击挥砍（逼迫玩家按 L 弹反或 Shift+S 闪避！）
+		_counter_poise_timer = 0.34
+		_aim_dir = Vector2(dir_x, 0.0)
+		_combo_followup_left = 0
+		_windup_timer = 0.24 if not is_heavy else 0.32
+		velocity.x = -dir_x * 45.0
+		JuiceManager.spawn_shockwave(get_parent(), global_position, 28.0, 3.0, Color(1.0, 0.85, 0.25), 0.16)
+		JuiceManager.play_parry_sfx(false)
+
+func _alert_nearby_squad() -> void:
+	for other in get_tree().get_nodes_in_group("enemies"):
+		if other == self or not is_instance_valid(other):
+			continue
+		if "health" in other and other.health and other.health.is_dead:
+			continue
+		if other.global_position.distance_to(global_position) <= 260.0 and abs(other.global_position.y - global_position.y) <= 95.0:
+			if other.has_method("_is_in_fog") and not other._is_in_fog():
+				other._alerted = true
 
 func _on_died(_pos: Vector2) -> void:
 	visible = false
@@ -234,6 +294,11 @@ func _physics_process(delta: float) -> void:
 	_attack_cd = max(0.0, _attack_cd - delta)
 	_jump_cd = max(0.0, _jump_cd - delta)
 	_evade_cd = max(0.0, _evade_cd - delta)
+	_counter_poise_timer = max(0.0, _counter_poise_timer - delta)
+	if _light_streak_reset > 0.0:
+		_light_streak_reset -= delta
+		if _light_streak_reset <= 0.0:
+			_light_hit_streak = 0
 
 	# 重锤高阶进化「全垒打」炮弹横飞判定（撞怪保龄球连锁 + 撞实墙大爆炸！）
 	if _homerun_timer > 0.0:
@@ -291,7 +356,11 @@ func _physics_process(delta: float) -> void:
 		return
 	var can_see = player != null and _can_detect_player(player)
 	if can_see:
-		_alerted = true
+		if not _alerted:
+			_alerted = true
+			_alert_nearby_squad()
+		else:
+			_alerted = true
 
 	# ===== 攻击蓄力前摇状态 =====
 	if _windup_timer > 0.0:
@@ -343,27 +412,27 @@ func _physics_process(delta: float) -> void:
 				velocity.x = move_toward(velocity.x, keep_dir * 75.0, 500.0 * delta)
 		elif is_heavy:
 			# 持盾防暴兵：稳步举盾压迫推进，贴近发动重盾猛砸！
-			if dist <= 64.0 and abs(to_p.y) <= 42.0 and _attack_cd <= 0.0:
+			if dist <= 66.0 and abs(to_p.y) <= 44.0 and _attack_cd <= 0.0:
 				_aim_dir = Vector2(dir_x, 0.0)
 				_windup_timer = _windup_duration
 			else:
-				velocity.x = move_toward(velocity.x, dir_x * 82.0, 520.0 * delta)
+				velocity.x = move_toward(velocity.x, dir_x * 98.0, 580.0 * delta)
 		else:
 			# 激进刀手：高速追杀 + 主动跳台追击 + 快节奏 2 连斩！
-			if dist <= 56.0 and abs(to_p.y) <= 38.0 and _attack_cd <= 0.0:
+			if dist <= 58.0 and abs(to_p.y) <= 40.0 and _attack_cd <= 0.0:
 				_aim_dir = Vector2(dir_x, 0.0)
 				_combo_followup_left = 1  # 第 1 刀挥完立刻追第 2 刀！
 				_windup_timer = _windup_duration
 			else:
-				velocity.x = move_toward(velocity.x, dir_x * 168.0, 920.0 * delta)
+				velocity.x = move_toward(velocity.x, dir_x * 196.0, 1040.0 * delta)
 				# 玩家在上方高台且在可跳范围内：主动起跳追杀！
-				if is_on_floor() and _jump_cd <= 0.0 and to_p.y < -36.0 and to_p.y > -115.0 and abs(to_p.x) < 120.0:
-					velocity.y = -345.0
-					_jump_cd = 0.85
+				if is_on_floor() and _jump_cd <= 0.0 and to_p.y < -36.0 and to_p.y > -120.0 and abs(to_p.x) < 130.0:
+					velocity.y = -355.0
+					_jump_cd = 0.72
 				# 前方撞矮障碍自动跳
 				elif is_on_floor() and is_on_wall() and _jump_cd <= 0.0:
-					velocity.y = -310.0
-					_jump_cd = 0.75
+					velocity.y = -320.0
+					_jump_cd = 0.65
 		move_and_slide()
 		queue_redraw()
 		return
@@ -381,20 +450,21 @@ func _physics_process(delta: float) -> void:
 	queue_redraw()
 
 func _fire_attack(player: Node2D) -> void:
+	_light_hit_streak = 0
 	if is_ranged:
 		_sniper_locked = false
-		_attack_cd = 1.65
+		_attack_cd = 1.25
 		var proj = ProjectileScript.new()
-		proj.setup(global_position + _aim_dir * 12.0, _aim_dir, 490.0, self)
-		proj.damage = 2
+		proj.setup(global_position + _aim_dir * 12.0, _aim_dir, 560.0, self)
+		proj.damage = 3
 		get_parent().add_child(proj)
 		JuiceManager.spawn_burst(get_parent(), global_position + _aim_dir * 12.0, _aim_dir, Color(1.0, 0.92, 0.45), 10, 0.18, 1.3)
 		JuiceManager.play_swing_sfx(3)
 	else:
 		# 挥刀前窜压迫感
-		velocity.x = _aim_dir.x * (160.0 if is_heavy else 190.0)
+		velocity.x = _aim_dir.x * (185.0 if is_heavy else 225.0)
 		var arc = VfxNode.new()
-		var arc_r = 44.0 if is_heavy else 36.0
+		var arc_r = 46.0 if is_heavy else 38.0
 		var arc_col = Color(1.0, 0.42, 0.15) if is_heavy else Color(1.0, 0.2, 0.32)
 		arc.setup_slash_arc(global_position + _aim_dir * 12.0, _aim_dir.angle(), arc_r, 1.1, 8.0 if is_heavy else 6.0, arc_col, 1.0 if _combo_followup_left == 1 else -1.0, 0.14)
 		get_parent().add_child(arc)
@@ -403,24 +473,26 @@ func _fire_attack(player: Node2D) -> void:
 		var was_parried = false
 		if player != null and is_instance_valid(player):
 			var dist = global_position.distance_to(player.global_position)
-			var reach = 70.0 if is_heavy else 60.0
+			var reach = 72.0 if is_heavy else 62.0
 			if dist <= reach:
 				if player.has_method("try_parry_incoming") and player.parry.is_active():
 					var tier = player.try_parry_incoming("melee", self)
 					if tier == "perfect":
 						shield_intact = false  # 精准弹反直接破掉持盾兵的盾！
+						_counter_poise_timer = 0.0
 						apply_parry_stun(2.0, -_aim_dir)
 						return
 					elif tier == "normal":
+						_counter_poise_timer = 0.0
 						apply_parry_stun(0.55, -_aim_dir)
 						return
 				elif player.has_method("try_phase_evade") and player.movement.is_phase_evading():
 					player.try_phase_evade()
 					was_parried = true
 				elif player.has_method("receive_enemy_hit"):
-					var dmg = 2 if is_heavy else 1
+					var dmg = 3 if is_heavy else 2
 					var src = "持盾重装近战" if is_heavy else "刀手近战"
-					player.receive_enemy_hit(dmg, _aim_dir * (270.0 if is_heavy else 210.0) + Vector2(0, -135.0), src)
+					player.receive_enemy_hit(dmg, _aim_dir * (290.0 if is_heavy else 230.0) + Vector2(0, -140.0), src)
 
 		# 激进刀手第 2 连斩追击！
 		if not is_heavy and _combo_followup_left > 0 and not was_parried:
@@ -432,7 +504,7 @@ func _fire_attack(player: Node2D) -> void:
 					_aim_dir = Vector2(dx, 0.0)
 			_windup_timer = 0.24
 		else:
-			_attack_cd = 1.45 if is_heavy else 0.95
+			_attack_cd = 1.05 if is_heavy else 0.65
 
 func _is_in_fog() -> bool:
 	var pnode = get_parent()

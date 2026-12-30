@@ -191,7 +191,7 @@ func receive_enemy_hit(amount: int, knockback: Vector2, source: String = "近战
 		JuiceManager.spawn_shockwave(get_parent(), global_position, 34.0, 3.5, Color(0.25, 0.95, 1.0), 0.18)
 		JuiceManager.play_parry_sfx(false)
 		return
-	_hurt_invuln = 0.65
+	_hurt_invuln = 0.42
 	var burst_col = Color(1.0, 0.25, 0.35)
 	if source.find("毒") >= 0:
 		burst_col = Color(0.35, 1.0, 0.30)
@@ -290,7 +290,9 @@ func _physics_process(delta: float) -> void:
 
 	if parry_pressed:
 		movement.cancel_dash_for_action()
-		parry.try_parry()
+		if parry.try_parry():
+			combat._attack_buffer = 0.0
+			combat._attack_cd = max(combat._attack_cd, 0.12)
 	parry.tick(delta)
 
 	# I 键武器专属技能 & U 键武器专属大招随武器同步切换（三把武器 I 技能冷却并行运转）

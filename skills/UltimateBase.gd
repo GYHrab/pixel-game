@@ -11,12 +11,12 @@ signal ultimate_finished()
 
 @export var ult_name: String = "终极过载"
 @export var max_energy: float = 100.0
-@export var hit_energy_gain: float = 4.0
-@export var heavy_energy_gain: float = 10.0
-@export var kill_energy_gain: float = 14.0
-@export var perfect_parry_gain: float = 22.0
-@export var normal_parry_gain: float = 8.0
-@export var phase_evade_gain: float = 18.0
+@export var hit_energy_gain: float = 2.0
+@export var heavy_energy_gain: float = 5.0
+@export var kill_energy_gain: float = 7.0
+@export var perfect_parry_gain: float = 14.0
+@export var normal_parry_gain: float = 4.0
+@export var phase_evade_gain: float = 11.0
 
 var energy: float = 0.0
 var is_casting: bool = false
