@@ -21,8 +21,8 @@ signal landed(impact_speed: float)
 
 # ===== 跳跃与非对称重力（拒绝发飘） =====
 @export var gravity: float = 1150.0
-@export var fall_gravity_mult: float = 1.55
-@export var jump_cut_mult: float = 2.4
+@export var fall_gravity_mult: float = 1.68
+@export var jump_cut_mult: float = 2.6
 @export var apex_threshold: float = 45.0
 @export var apex_gravity_mult: float = 0.55
 @export var max_fall_speed: float = 560.0
@@ -97,6 +97,7 @@ var _launch_chase_timer: float = 0.0  # W+J 挑飞命中后的免费「追空高
 var _rope_launch_grace: float = 0.0   # 绳索高速甩跳后的防粘墙保护窗口（0.34s 内绝不粘死在墙上，且加大踏台容错！）
 var _rope_grab_blend: float = 0.0     # 抓绳首 0.07s 平滑吸附手部，消除瞬移闪屏感！
 var _wall_stick_time: float = 0.0     # 贴墙持续时长（需主动贴住 0.08s 才缓慢滑墙，高速擦墙绝不粘住！）
+var _voluntary_jump_active: bool = false # 仅主动按空格起跳时启用松键小跳截断，绝不误伤下劈弹跳/挑飞追空/绳索甩跳！
 
 func _ready() -> void:
 	body = get_parent() as CharacterBody2D
@@ -106,6 +107,8 @@ func set_locked(locked: bool) -> void:
 
 func apply_impulse(vec: Vector2) -> void:
 	if body:
+		if vec.y < -50.0:
+			_voluntary_jump_active = false
 		body.velocity += vec
 
 func refresh_air_mobility() -> void:
@@ -220,6 +223,7 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 
 		if jump_pressed:
 			# 继承 80% 真实切向甩速（含高点峰值记忆容错，高点晚按几帧一样帅气飞出去！）
+			_voluntary_jump_active = false
 			var launch_v: Vector2 = active_rope.get_launch_velocity(_rope_dist, input_x, facing)
 			if active_rope.has_method("on_player_release"):
 				active_rope.on_player_release(-facing * 180.0)
@@ -299,6 +303,8 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 		_coyote_timer = coyote_time
 		_can_double_jump = true
 		_can_air_dash = true
+		if body.velocity.y >= 0.0:
+			_voluntary_jump_active = false
 	else:
 		_coyote_timer = max(0.0, _coyote_timer - delta)
 
@@ -432,10 +438,15 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 					if body.velocity.y > cap:
 						body.velocity.y = move_toward(body.velocity.y, cap, 1600.0 * delta)
 				elif abs(body.velocity.y) < apex_threshold:
+					_voluntary_jump_active = false
 					g *= apex_gravity_mult
 				elif body.velocity.y > 0.0:
+					_voluntary_jump_active = false
 					g *= fall_gravity_mult
-				elif not jump_held and body.velocity.y < -80.0:
+				elif _voluntary_jump_active and not jump_held and body.velocity.y < -65.0:
+					# 主动跳松开空格瞬间干脆削减上升余速，高低跳指哪打哪，同时绝不误伤下劈弹跳！
+					body.velocity.y *= 0.56
+					_voluntary_jump_active = false
 					g *= jump_cut_mult
 				body.velocity.y = min(body.velocity.y + g * delta, cap)
 
@@ -479,6 +490,7 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 		if _jump_buffer_timer > 0.0:
 			if _launch_chase_timer > 0.0:
 				# 鬼泣式挑飞追空跃击：不耗二段跳，直接一步送到浮空怪齐平高度！
+				_voluntary_jump_active = false
 				_launch_chase_timer = 0.0
 				_coyote_timer = 0.0
 				_jump_buffer_timer = 0.0
@@ -495,12 +507,14 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 					var boosted_vx = min(abs(_pre_land_vx) * 1.04, dash_speed * 0.95)
 					body.velocity.x = keep_dir * boosted_vx
 					body.velocity.y = jump_velocity * 0.97
+					_voluntary_jump_active = true
 					_coyote_timer = 0.0
 					_jump_buffer_timer = 0.0
 					_bhop_timer = 0.0
 					emit_signal("bhopped", boosted_vx)
 				else:
 					body.velocity.y = jump_velocity
+					_voluntary_jump_active = true
 					_coyote_timer = 0.0
 					_jump_buffer_timer = 0.0
 					emit_signal("jumped", false)
@@ -508,6 +522,7 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 				_execute_wall_jump(is_overdrive())
 			elif _can_double_jump and _double_jump_cd <= 0.0:
 				body.velocity.y = double_jump_velocity
+				_voluntary_jump_active = true
 				if input_x != 0.0 and abs(body.velocity.x) < max_run_speed:
 					body.velocity.x = input_x * max_run_speed
 				_can_double_jump = false
@@ -531,9 +546,9 @@ func tick(delta: float, input_x: float, up_held: bool, down_held: bool, jump_pre
 		_pre_land_vx = body.velocity.x
 	_last_y_vel = body.velocity.y
 
-	# 隐形边缘容错：头顶擦边修正 + 高台边缘微抬
+	# 隐形边缘容错：头顶擦边修正（按当帧真实位移提前探测）+ 高台边缘微抬
 	if not on_floor:
-		_try_corner_correction()
+		_try_corner_correction(delta, input_x)
 		_try_ledge_assist(input_x)
 
 	body.move_and_slide()
@@ -559,17 +574,24 @@ func _try_bash_doors(dir_x: float) -> void:
 		if abs(rel.x) <= 28.0 and abs(rel.y) <= 46.0:
 			door.smash(dir_x)
 
-func _try_corner_correction() -> void:
-	if corner_correct_px <= 0.0 or body.velocity.y >= -30.0:
+func _try_corner_correction(delta: float, input_x: float) -> void:
+	if corner_correct_px <= 0.0 or body.velocity.y >= -25.0:
 		return
 	var xf = body.global_transform
-	if not body.test_move(xf, Vector2(0.0, -3.0)):
+	# 按当帧真实向上步长（至少 -4px）探测，彻底堵死起跳首帧走 -6.1px 却只测 -3px 导致的漏判顶头！
+	var step_y = min(-4.0, body.velocity.y * delta - 1.0)
+	var step_x = body.velocity.x * delta
+	if not body.test_move(xf, Vector2(step_x, step_y)):
 		return
 	var max_step = int(corner_correct_px)
+	var dirs = [1.0, -1.0] if input_x >= 0.0 else [-1.0, 1.0]
 	for offset in range(2, max_step + 1, 2):
-		for dir in [-1.0, 1.0]:
+		for dir in dirs:
+			# 若玩家正在主动按方向键横移，偏移较大时不往玩家反方向硬拽
+			if input_x != 0.0 and dir == -sign(input_x) and offset > 4:
+				continue
 			var shifted = xf.translated(Vector2(dir * offset, 0.0))
-			if not body.test_move(xf, Vector2(dir * offset, 0.0)) and not body.test_move(shifted, Vector2(0.0, -4.0)):
+			if not body.test_move(xf, Vector2(dir * offset, 0.0)) and not body.test_move(shifted, Vector2(0.0, step_y)):
 				body.global_position.x += dir * offset
 				return
 
@@ -608,6 +630,7 @@ func _execute_dash_jump() -> void:
 	_dash_grace_timer = 0.0
 	_jump_buffer_timer = 0.0
 	_coyote_timer = 0.0
+	_voluntary_jump_active = true
 	body.velocity.y = jump_velocity * 0.94
 	var horiz = sign(_dash_dir.x) if abs(_dash_dir.x) > 0.1 else 0.0
 	body.velocity.x = horiz * (dash_speed * dash_jump_keep_ratio)
@@ -617,6 +640,7 @@ func _execute_wall_jump(is_boosted: bool) -> void:
 	var boost = 1.25 if is_boosted else 1.0
 	body.velocity.x = _last_wall_normal.x * wall_jump_x * boost
 	body.velocity.y = wall_jump_y * (1.06 if is_boosted else 1.0)
+	_voluntary_jump_active = true
 	facing = sign(_last_wall_normal.x)
 	_can_double_jump = true
 	_can_air_dash = true  # 蹬墙刷新空中冲刺，方便空中连段

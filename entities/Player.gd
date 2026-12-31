@@ -38,6 +38,7 @@ var _current_aim: Vector2 = Vector2.RIGHT
 var last_damage_source: String = "未知伤害"
 var _ult_jump_buffer: float = 0.0
 var _ult_dash_buffer: float = 0.0
+var _floor_shadow_dist: float = 0.0
 
 func _ready() -> void:
 	add_to_group("player")
@@ -240,6 +241,10 @@ func _physics_process(delta: float) -> void:
 	var innate_pressed = Input.is_action_just_pressed("skill")
 	var evo_pressed = Input.is_action_just_pressed("evo_skill")
 	var switch_pressed = Input.is_action_just_pressed("switch_weapon")
+	var slot1_pressed = Input.is_action_just_pressed("weapon_slot_1")
+	var slot2_pressed = Input.is_action_just_pressed("weapon_slot_2")
+	var slot3_pressed = Input.is_action_just_pressed("weapon_slot_3")
+	var slot_any_pressed = slot1_pressed or slot2_pressed or slot3_pressed
 	var ult_pressed = Input.is_action_just_pressed("ultimate")
 
 	# U 键终极大招时间轴更新（大招演出期间暂停普通输入，保证无敌演出完整流畅）
@@ -282,10 +287,16 @@ func _physics_process(delta: float) -> void:
 	_current_aim = _get_8dir_aim(input_x) if (combat.is_charging or attack_held) else _get_keyboard_aim(input_x)
 
 	# 冲刺、弹反、技能或切武器随时可取消蓄力
-	if (dash_pressed or parry_pressed or innate_pressed or evo_pressed or switch_pressed) and combat.is_charging:
+	if (dash_pressed or parry_pressed or innate_pressed or evo_pressed or switch_pressed or slot_any_pressed) and combat.is_charging:
 		combat.cancel_charge()
 
-	if switch_pressed:
+	if slot1_pressed:
+		combat.try_switch_to_slot(0, _current_aim)
+	elif slot2_pressed:
+		combat.try_switch_to_slot(1, _current_aim)
+	elif slot3_pressed:
+		combat.try_switch_to_slot(2, _current_aim)
+	elif switch_pressed:
 		combat.try_switch_weapon(_current_aim)
 
 	if parry_pressed:
@@ -348,6 +359,17 @@ func _physics_process(delta: float) -> void:
 	var target_ahead = Vector2(clamp(velocity.x * 0.11, -38.0, 38.0), clamp(velocity.y * 0.04, -14.0, 18.0))
 	_cam_lookahead = _cam_lookahead.lerp(target_ahead, 6.5 * delta)
 	camera.position = _cam_lookahead
+
+	# 计算脚底到地面的接触阴影距离（落地为0，腾空随高度缩小变淡）
+	if is_on_floor():
+		_floor_shadow_dist = 0.0
+	else:
+		var space = get_world_2d().direct_space_state
+		var foot_p = global_position + Vector2(0.0, body_size.y * 0.5)
+		var q_sh = PhysicsRayQueryParameters2D.create(foot_p, foot_p + Vector2(0.0, 68.0), 9)
+		q_sh.exclude = [self]
+		var sh_hit = space.intersect_ray(q_sh)
+		_floor_shadow_dist = (sh_hit.position.y - foot_p.y) if not sh_hit.is_empty() else -1.0
 
 	queue_redraw()
 
@@ -451,6 +473,7 @@ func _on_parry_perfect(_kind: String, _source: Node) -> void:
 	JuiceManager.spawn_shockwave(get_parent(), global_position, 56.0, 6.0, Color(1.0, 0.9, 0.25), 0.25)
 	JuiceManager.spawn_burst(get_parent(), global_position, _current_aim, Color(1.0, 0.92, 0.3), 18, 0.3, 1.35)
 	JuiceManager.play_parry_sfx(true)
+	JuiceManager.play_charge_ready_sfx(3)  # 满蓄反击上膛提示音（配合 HUD 主武器框金光脉冲双信号！）
 	if ultimate:
 		var bonus_e = 10.0 if SaveManager.has_evo_node("cyber_1") else 0.0
 		ultimate.add_energy(ultimate.perfect_parry_gain + bonus_e)
@@ -533,6 +556,14 @@ func _on_landed(impact_speed: float) -> void:
 	JuiceManager.spawn_burst(get_parent(), global_position + Vector2(0, 11), Vector2.UP, Color(0.7, 0.8, 0.9), 5, 0.14)
 
 func _draw() -> void:
+	# 脚底动态贴地接触阴影（彻底消除人物悬空贴纸感）
+	if _floor_shadow_dist >= 0.0:
+		var sk = clamp(1.0 - _floor_shadow_dist / 68.0, 0.20, 1.0)
+		var sy = body_size.y * 0.5 + _floor_shadow_dist
+		draw_set_transform(Vector2(0.0, sy), 0.0, Vector2(1.0, 0.25))
+		draw_circle(Vector2.ZERO, 12.0 * sk, Color(0.0, 0.0, 0.0, 0.34 * sk))
+		draw_circle(Vector2.ZERO, 7.5 * sk, Color(0.0, 0.0, 0.0, 0.28 * sk))
+
 	draw_set_transform(Vector2.ZERO, visual_tilt, Vector2.ONE)
 	var sz = Vector2(body_size.x * visual_scale.x, body_size.y * visual_scale.y)
 	var f = movement.facing
@@ -577,75 +608,73 @@ func _draw() -> void:
 	var eye_glow = Color(1.0, 0.92, 0.35) if movement.is_overdrive() else Color(0.32, 0.96, 1.0)
 	draw_rect(Rect2(head_c.x + f * 1.6 - 1.0, head_c.y - 0.5, 2.4, 1.5), eye_glow)
 
-	# 电容护盾外环提示（有护盾时泛柔和青蓝护盾圈）
+	# 电容护盾：改为身侧悬浮迷你青菱形挂件（不再画大圆环遮挡主角）
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	if loadout and loadout.shield_charges > 0:
-		draw_arc(Vector2.ZERO, 17.0, 0.0, TAU, 20, Color(0.25, 0.92, 1.0, 0.55), 1.6, false)
+		var bob = sin(Time.get_ticks_msec() * 0.008) * 1.4
+		for si in range(loadout.shield_charges):
+			var sc_pos = Vector2(-f * 11.5, -5.0 - float(si) * 7.5 + bob)
+			var sh_pts = PackedVector2Array([
+				sc_pos + Vector2(0, -3.4), sc_pos + Vector2(2.8, 0),
+				sc_pos + Vector2(0, 3.4), sc_pos + Vector2(-2.8, 0),
+			])
+			draw_colored_polygon(sh_pts, Color(0.22, 0.92, 1.0, 0.92))
 
-	# 弹反光环（金色=精准窗口，青色=普通窗口）
+	# 弹反外环（唯一保留的居中外环：金色=精准窗口，青色=普通窗口）
 	if parry.is_active():
-		var ring_col = Color(1.0, 0.92, 0.25, 0.9) if parry.is_in_perfect_window() else Color(0.3, 0.9, 1.0, 0.65)
-		draw_arc(Vector2.ZERO, 20.0, 0.0, TAU, 24, ring_col, 2.5 if parry.is_in_perfect_window() else 1.8, false)
-
-	# 长按 K 三段逐级蓄力光效（0段微光 -> 1段青蓝亮 -> 2段品红双环强光 -> 3段金白爆发辉光）
-	if combat.is_charging:
-		var r_ratio = combat.get_charge_ratio()
-		var tier = combat.charge_tier
-		var pulse = 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.025)
-		if tier == 0:
-			draw_arc(Vector2.ZERO, lerpf(28.0, 20.0, r_ratio / 0.28), 0.0, TAU * max(r_ratio, 0.12), 18, Color(0.4, 0.75, 0.95, 0.35), 1.4, false)
-		elif tier == 1:
-			# 1段：青蓝单环 + 微亮核
-			draw_circle(Vector2.ZERO, 14.0, Color(0.25, 0.9, 1.0, 0.12))
-			draw_arc(Vector2.ZERO, 20.0, 0.0, TAU, 22, Color(0.3, 0.95, 1.0, 0.75), 2.2, false)
-		elif tier == 2:
-			# 2段：高亮品红双环 + 较亮光晕
-			draw_circle(Vector2.ZERO, 18.0 + pulse * 2.0, Color(1.0, 0.28, 0.85, 0.22))
-			draw_arc(Vector2.ZERO, 23.0, 0.0, TAU, 24, Color(1.0, 0.35, 0.88, 0.92), 2.8, false)
-			draw_arc(Vector2.ZERO, 15.0, 0.0, TAU, 20, Color(1.0, 0.8, 0.95, 0.75), 1.8, false)
-		else:
-			# 3段满蓄：耀眼金白爆发辉光 + 外圈脉冲光环（完美窗口额外增亮闪白；临近 2s 超时快闪预警）
-			var perf = combat.is_charge_perfect_window()
-			var warn_flicker = (not combat.is_charge_expiring_soon()) or (int(float(Time.get_ticks_msec()) / 60.0) % 2 == 0)
-			if warn_flicker:
-				var glow_a = (0.42 if perf else 0.30) + pulse * 0.12
-				draw_circle(Vector2.ZERO, 24.0 + pulse * 4.0, Color(1.0, 0.94, 0.45, glow_a))
-				draw_circle(Vector2.ZERO, 13.0, Color(1.0, 1.0, 1.0, 0.45 if perf else 0.25))
-				draw_arc(Vector2.ZERO, 28.0 + pulse * 3.0, 0.0, TAU, 28, Color(1.0, 0.95, 0.35, 1.0), 3.6 if perf else 3.0, false)
-				draw_arc(Vector2.ZERO, 18.0, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.95), 2.2, false)
+		var ring_col = Color(1.0, 0.92, 0.25, 0.92) if parry.is_in_perfect_window() else Color(0.3, 0.9, 1.0, 0.68)
+		draw_arc(Vector2.ZERO, 19.0, 0.0, TAU, 24, ring_col, 2.4 if parry.is_in_perfect_window() else 1.8, false)
 
 	# 手里拿着投掷物时在身侧显示亮青色小瓶提示
 	if is_instance_valid(held_prop):
 		draw_rect(Rect2(Vector2(-movement.facing * 9.0 - 2.5, -2.0), Vector2(5, 8)), Color(0.35, 1.0, 0.92))
 
-	# 指向当前攻击方向的武器轮廓（太刀细刃 vs 重型拆解锤大锤头 + 鬼泣节奏窗口青金闪光！）
+	# 武器轮廓 + 蓄力光效收束到武器刃身与刀尖（不再画满屏同心圆环糊住主角！）
 	var w_data = combat.get_active_weapon_data()
 	var blade_col: Color = w_data["blade_color"]
 	var blade_len: float = w_data["blade_len"]
 	var blade_w: float = w_data["blade_width"]
+	var charge_tip_star: float = 0.0
+	var charge_star_col: Color = Color(1.0, 0.92, 0.32)
+	var charge_warn_flicker: bool = true
+
 	if combat.is_charging:
-		if combat.charge_tier == 1:
+		var pulse = 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.025)
+		if combat.charge_tier == 0:
+			var r_ratio = clamp(combat.get_charge_ratio() / 0.28, 0.15, 1.0)
+			draw_circle(_current_aim * 5.0, 2.2 * r_ratio, Color(0.55, 0.85, 1.0, 0.55))
+		elif combat.charge_tier == 1:
 			blade_col = Color(0.35, 0.98, 1.0)
 			blade_len += 3.0
-			blade_w += 0.8
+			blade_w += 0.9
+			charge_tip_star = 3.2
+			charge_star_col = Color(0.35, 0.98, 1.0, 0.85)
 		elif combat.charge_tier == 2:
 			blade_col = Color(1.0, 0.42, 0.9)
 			blade_len += 6.0
-			blade_w += 1.4
+			blade_w += 1.5
+			charge_tip_star = 4.6 + pulse * 1.2
+			charge_star_col = Color(1.0, 0.42, 0.9, 0.95)
 		elif combat.charge_tier >= 3:
-			blade_col = Color(1.0, 1.0, 0.85) if combat.is_charge_perfect_window() else Color(1.0, 0.92, 0.35)
-			blade_len += 9.0
-			blade_w += 2.2
+			var perf = combat.is_charge_perfect_window()
+			charge_warn_flicker = (not combat.is_charge_expiring_soon()) or (int(float(Time.get_ticks_msec()) / 60.0) % 2 == 0)
+			if charge_warn_flicker:
+				blade_col = Color(1.0, 1.0, 0.88) if perf else Color(1.0, 0.90, 0.28)
+				blade_len += 9.0
+				blade_w += 2.3
+				charge_tip_star = (7.2 if perf else 5.8) + pulse * 1.8
+				charge_star_col = Color(1.0, 1.0, 0.92, 1.0) if perf else Color(1.0, 0.92, 0.30, 0.96)
 	elif combat.is_counter_ready():
 		var pulse = 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.03)
-		draw_arc(Vector2.ZERO, 22.0 + pulse * 3.0, 0.0, TAU, 24, Color(1.0, 0.94, 0.35, 0.85), 2.4, false)
-		blade_col = Color(1.0, 0.98, 0.65)
-		blade_len += 8.0
+		blade_col = Color(1.0, 0.95, 0.36)
+		blade_len += 7.0
 		blade_w += 1.6
+		charge_tip_star = 5.2 + pulse * 1.8
+		charge_star_col = Color(1.0, 0.92, 0.32, 0.92)
 	elif combat.is_pause_combo_window():
-		# 鬼泣式节奏停顿窗口闪光提示：此时按 J 出节奏衍生技！
 		blade_col = Color(1.0, 0.95, 0.35)
-		draw_circle(_current_aim * blade_len, 4.0, Color(1.0, 0.95, 0.35, 0.9))
+		charge_tip_star = 4.0
+		charge_star_col = Color(1.0, 0.95, 0.35, 0.9)
 	elif combat.is_heavy_ready() or (_swing_flash > 0.0 and combat.combo_step == 3):
 		blade_col = Color(1.0, 0.35, 0.85)
 		blade_len += 2.0
@@ -653,13 +682,11 @@ func _draw() -> void:
 
 	var w_style = str(w_data.get("style", "katana"))
 	if w_style == "hammer":
-		# 重型拆解锤造型：金属长柄 + 厚重矩形大锤头
 		draw_line(_current_aim * 4.0, _current_aim * (blade_len - 4.0), Color(0.75, 0.8, 0.86), 2.4)
 		var head_center = _current_aim * blade_len
 		var perp = Vector2(-_current_aim.y, _current_aim.x)
 		draw_line(head_center - perp * 6.5, head_center + perp * 6.5, blade_col, 6.5)
 	elif w_style == "spear":
-		# 脊柱穿刺枪造型：修长贯穿枪杆 + 锐利菱形翠青枪头
 		draw_line(-_current_aim * 5.0, _current_aim * (blade_len - 7.0), Color(0.72, 0.80, 0.86), 1.8)
 		var tip = _current_aim * (blade_len + 3.0)
 		var base = _current_aim * (blade_len - 8.0)
@@ -667,4 +694,13 @@ func _draw() -> void:
 		var perp_s = Vector2(-_current_aim.y, _current_aim.x)
 		draw_colored_polygon(PackedVector2Array([tip, mid + perp_s * 3.6, base, mid - perp_s * 3.6]), blade_col)
 	else:
+		if combat.is_charging and combat.charge_tier >= 2 and charge_warn_flicker:
+			draw_line(_current_aim * 3.0, _current_aim * (blade_len + 2.0), Color(blade_col.r, blade_col.g, blade_col.b, 0.32), blade_w + 4.0)
 		draw_line(_current_aim * 4.0, _current_aim * blade_len, blade_col, blade_w)
+
+	# 刀尖蓄力/满蓄/反击十字星芒
+	if charge_tip_star > 0.0 and charge_warn_flicker:
+		var tip_p = _current_aim * blade_len
+		draw_line(tip_p - Vector2(charge_tip_star, 0), tip_p + Vector2(charge_tip_star, 0), charge_star_col, 1.8)
+		draw_line(tip_p - Vector2(0, charge_tip_star), tip_p + Vector2(0, charge_tip_star), charge_star_col, 1.8)
+		draw_circle(tip_p, charge_tip_star * 0.36, Color(1.0, 1.0, 1.0, 0.92))

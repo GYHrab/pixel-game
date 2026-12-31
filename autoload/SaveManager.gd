@@ -1,22 +1,20 @@
 extends Node
 
-# 《脊城》3 槽位永久存档管理器（严格保存在游戏本体目录 saves/ 下，绝不写 C 盘 AppData！）
-# 铁律：死亡绝不掉进化点（EP）、绝不清空已点亮的进化树节点，仅切换/重置存档槽时独立计算。
+# 《脊城》（SPINE CITY）永久进化存档管理器（严格保存在游戏目录 saves/ 下，绝不写 C 盘！）
+# 核心规则：
+# 1) 每次在编辑器按 F5 启动（或新开游戏）均为全新开局（0 EP、0 进化节点、仅 1 把初始断刃、仅原生心脏）。
+# 2) 单次游玩周期内：死亡会清空所有拾取的装备与额外武器，但本局获得的【进化点 EP】与【已点亮进化树节点】永久保留！
+# 3) 练功沙盒（F2）开启 freeze_disk_writes 隔离锁，绝不污染主流程数据。
 
 signal save_changed()
 signal evo_points_gained(amount: int, total: int)
 signal save_warning(msg: String)
 
-const SAVE_VERSION: int = 2
+const SAVE_VERSION: int = 3
 const MAX_SAVE_SLOTS: int = 3
-# 测试版启动重置开关（正式跨局留存默认设为 false，保留玩家真实存档与进度！）
-const DEBUG_RESET_ON_START: bool = false
-# 调试加 EP 快捷键开关（独立于 DEBUG_RESET_ON_START，默认关闭防止测试/正式包误刷 EP）
+# 编辑器按 F5 启动时强制作为全新游戏开局，彻底杜绝旧测试存档污染！
+const FRESH_NEW_GAME_ON_EDITOR_BOOT: bool = true
 const DEBUG_ALLOW_EP_CHEAT: bool = false
-
-const DEFAULT_EQUIPPED_SLOTS: Array[String] = ["native_heart", "", "", "", ""]
-const DEFAULT_STASH_ITEMS: Array[String] = ["native_heart"]
-const DEFAULT_WEAPONS: Array[String] = ["katana"]
 
 var active_slot: int = 1
 var evo_points: int = 0
@@ -25,23 +23,61 @@ var equipped_k_skill: String = ""
 var equipped_u_skill: String = "zero"
 var total_clears: int = 0
 var best_time: float = 0.0
-var best_death_kills: int = 0  # 防自杀刷 EP：未通关死亡仅按刷新历史最高击杀进度发放里程碑 EP！
 var last_warning: String = ""
 var intro_played: bool = false
-var equipped_slots: Array[String] = ["native_heart", "", "", "", ""]
-var stash_items: Array[String] = ["native_heart"]
-var weapons: Array[String] = ["katana"]
-var weapon_stash: Array[String] = ["katana"]
-var native_heart_broken: bool = false
-var first_equip_quoted: bool = false
-var old_wrench_greeted: bool = false
+var equipped_weapons: Array[String] = ["katana"]
+var weapon_bag: Array[String] = []
+var freeze_disk_writes: bool = false  # 沙盒隔离锁：为 true 时绝不写盘
 
 func _ready() -> void:
 	_ensure_save_dir()
-	var saved_slot = _load_active_slot_meta()
-	load_slot(saved_slot)
-	if DEBUG_RESET_ON_START:
-		_apply_debug_reset_keep_intro()
+	if OS.has_feature("editor") and FRESH_NEW_GAME_ON_EDITOR_BOOT:
+		# 每次按 F5 打开都是干干净净的新游戏，并清理旧脏档！
+		wipe_all_disk_saves()
+		reset_to_brand_new_game(false)
+	else:
+		var saved_slot = _load_active_slot_meta()
+		load_slot(saved_slot)
+
+func reset_to_brand_new_game(write_disk: bool = true) -> void:
+	evo_points = 0
+	unlocked_nodes.clear()
+	equipped_k_skill = ""
+	equipped_u_skill = "zero"
+	total_clears = 0
+	best_time = 0.0
+	intro_played = false
+	equipped_weapons = ["katana"]
+	weapon_bag.clear()
+	if write_disk and not freeze_disk_writes:
+		save_current()
+	var rs = get_node_or_null("/root/RunState")
+	if rs != null and rs.has_method("full_reset_new_game"):
+		rs.full_reset_new_game()
+	emit_signal("save_changed")
+
+func wipe_all_disk_saves() -> void:
+	var d = _get_save_dir()
+	if not DirAccess.dir_exists_absolute(d):
+		return
+	for s in range(1, MAX_SAVE_SLOTS + 1):
+		var p = _get_slot_path(s)
+		for ext in ["", ".bak", ".tmp"]:
+			if FileAccess.file_exists(p + ext):
+				DirAccess.remove_absolute(p + ext)
+	var mp = _get_meta_path()
+	if FileAccess.file_exists(mp):
+		DirAccess.remove_absolute(mp)
+
+func _get_save_dir() -> String:
+	if OS.has_feature("editor"):
+		return ProjectSettings.globalize_path("res://saves")
+	return OS.get_executable_path().get_base_dir().path_join("saves")
+
+func _ensure_save_dir() -> void:
+	var d = _get_save_dir()
+	if not DirAccess.dir_exists_absolute(d):
+		DirAccess.make_dir_recursive_absolute(d)
 
 func _get_meta_path() -> String:
 	return _get_save_dir().path_join("meta.json")
@@ -60,46 +96,13 @@ func _load_active_slot_meta() -> int:
 	return 1
 
 func _save_active_slot_meta() -> void:
+	if freeze_disk_writes:
+		return
 	_ensure_save_dir()
 	var f = FileAccess.open(_get_meta_path(), FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify({"active_slot": active_slot}))
 		f.close()
-
-func _reset_run_fields_to_default() -> void:
-	equipped_slots = DEFAULT_EQUIPPED_SLOTS.duplicate()
-	stash_items = DEFAULT_STASH_ITEMS.duplicate()
-	weapons = DEFAULT_WEAPONS.duplicate()
-	weapon_stash = DEFAULT_WEAPONS.duplicate()
-	native_heart_broken = false
-	first_equip_quoted = false
-	old_wrench_greeted = false
-
-func _apply_debug_reset_keep_intro() -> void:
-	var keep_intro = intro_played
-	evo_points = 0
-	unlocked_nodes.clear()
-	equipped_k_skill = ""
-	equipped_u_skill = "zero"
-	total_clears = 0
-	best_time = 0.0
-	intro_played = keep_intro
-	_reset_run_fields_to_default()
-	save_current()
-	var rs = get_node_or_null("/root/RunState")
-	if rs != null and rs.has_method("apply_from_save"):
-		rs.apply_from_save()
-	emit_signal("save_changed")
-
-func _get_save_dir() -> String:
-	if OS.has_feature("editor"):
-		return ProjectSettings.globalize_path("res://saves")
-	return OS.get_executable_path().get_base_dir().path_join("saves")
-
-func _ensure_save_dir() -> void:
-	var d = _get_save_dir()
-	if not DirAccess.dir_exists_absolute(d):
-		DirAccess.make_dir_recursive_absolute(d)
 
 func _get_slot_path(slot_idx: int) -> String:
 	return _get_save_dir().path_join("slot_%d.json" % clampi(slot_idx, 1, MAX_SAVE_SLOTS))
@@ -107,7 +110,7 @@ func _get_slot_path(slot_idx: int) -> String:
 func _read_slot_dict(slot_idx: int, allow_backup_fallback: bool = false) -> Dictionary:
 	var path = _get_slot_path(slot_idx)
 	var bak_path = path + ".bak"
-	for candidate in ([path, bak_path] if allow_backup_fallback else [path, bak_path]):
+	for candidate in [path, bak_path]:
 		if not FileAccess.file_exists(candidate):
 			continue
 		var f = FileAccess.open(candidate, FileAccess.READ)
@@ -118,12 +121,9 @@ func _read_slot_dict(slot_idx: int, allow_backup_fallback: bool = false) -> Dict
 		var parsed = JSON.parse_string(txt)
 		if typeof(parsed) == TYPE_DICTIONARY:
 			if candidate == bak_path and allow_backup_fallback:
-				last_warning = "存档 %d 主文件损坏，已自动从 .bak 备份恢复" % slot_idx
+				last_warning = "存档 %d 主文件损坏，已自动从备份恢复" % slot_idx
 				emit_signal("save_warning", last_warning)
 			return parsed
-		elif candidate == path and allow_backup_fallback:
-			last_warning = "警告：存档 %d 数据损坏，正在尝试读取备份..." % slot_idx
-			emit_signal("save_warning", last_warning)
 	return {}
 
 func peek_slot_summary(slot_idx: int) -> Dictionary:
@@ -150,14 +150,13 @@ func load_slot(slot_idx: int) -> void:
 	equipped_u_skill = "zero"
 	total_clears = 0
 	best_time = 0.0
-	best_death_kills = 0
 	intro_played = false
-	_reset_run_fields_to_default()
+	equipped_weapons = ["katana"]
+	weapon_bag.clear()
 
 	var parsed = _read_slot_dict(active_slot, true)
 	if not parsed.is_empty():
 		evo_points = max(0, int(parsed.get("evo_points", 0)))
-		# 去重并严格校验节点 ID 是否存在于 SkillTreeDB
 		for n in parsed.get("unlocked_nodes", []):
 			var nid = str(n)
 			if not SkillTreeDB.get_node_data(nid).is_empty() and not unlocked_nodes.has(nid):
@@ -166,73 +165,48 @@ func load_slot(slot_idx: int) -> void:
 		equipped_u_skill = str(parsed.get("equipped_u_skill", "zero"))
 		total_clears = max(0, int(parsed.get("total_clears", 0)))
 		best_time = max(0.0, float(parsed.get("best_time", 0.0)))
-		best_death_kills = max(0, int(parsed.get("best_death_kills", 0)))
 		intro_played = bool(parsed.get("intro_played", false))
-		if parsed.has("equipped_slots") and typeof(parsed["equipped_slots"]) == TYPE_ARRAY:
-			var raw_eq: Array = parsed["equipped_slots"]
-			equipped_slots = ["", "", "", "", ""]
-			# 兼容旧版 6 槽存档自动平滑迁移到 5 槽（按物品真实 slot_type 归位，绝不丢物品！）
-			for raw_item in raw_eq:
-				var iid = str(raw_item)
-				if iid == "" or equipped_slots.has(iid):
-					continue
-				var item_d = EquipmentDB.get_item(iid)
-				if item_d.is_empty():
-					continue
-				var st = str(item_d.get("slot_type", ""))
-				if st == "core" and equipped_slots[0] == "":
-					equipped_slots[0] = iid
-				elif st == "gear" and equipped_slots[1] == "":
-					equipped_slots[1] = iid
-				elif st == "trinket":
-					for ti in range(2, 5):
-						if equipped_slots[ti] == "":
-							equipped_slots[ti] = iid
-							break
-		if parsed.has("stash_items") and typeof(parsed["stash_items"]) == TYPE_ARRAY:
-			stash_items.clear()
-			for s in parsed["stash_items"]:
-				var sid = str(s)
-				if not EquipmentDB.get_item(sid).is_empty() and not stash_items.has(sid):
-					stash_items.append(sid)
-			if not stash_items.has("native_heart"):
-				stash_items.push_front("native_heart")
-		if parsed.has("weapons") and typeof(parsed["weapons"]) == TYPE_ARRAY:
-			weapons.clear()
-			for w in parsed["weapons"]:
-				var wid = str(w)
-				if not weapons.has(wid):
-					weapons.append(wid)
-			if weapons.is_empty():
-				weapons = DEFAULT_WEAPONS.duplicate()
-			if weapons.size() > 2:
-				for extra_w in weapons.slice(2):
-					if not weapon_stash.has(extra_w):
-						weapon_stash.append(extra_w)
-				weapons = weapons.slice(0, 2)
-		if parsed.has("weapon_stash") and typeof(parsed["weapon_stash"]) == TYPE_ARRAY:
-			weapon_stash.clear()
-			for ws in parsed["weapon_stash"]:
-				var wsid = str(ws)
-				if not weapon_stash.has(wsid):
-					weapon_stash.append(wsid)
-		for w in weapons:
-			if not weapon_stash.has(w):
-				weapon_stash.append(w)
-		native_heart_broken = bool(parsed.get("native_heart_broken", false))
-		first_equip_quoted = bool(parsed.get("first_equip_quoted", false))
-		old_wrench_greeted = bool(parsed.get("old_wrench_greeted", false))
+		var loaded_eq: Array[String] = []
+		for w in parsed.get("equipped_weapons", []):
+			var wid = str(w)
+			if WeaponDB.WEAPONS.has(wid) and not loaded_eq.has(wid) and loaded_eq.size() < 3:
+				loaded_eq.append(wid)
+		if not loaded_eq.is_empty():
+			equipped_weapons = loaded_eq
+		for bw in parsed.get("weapon_bag", []):
+			var bwid = str(bw)
+			if WeaponDB.WEAPONS.has(bwid) and not equipped_weapons.has(bwid) and not weapon_bag.has(bwid):
+				weapon_bag.append(bwid)
 
 	if equipped_k_skill != "" and not is_k_skill_unlocked(equipped_k_skill):
 		equipped_k_skill = ""
 	if equipped_u_skill != "zero" and not is_u_skill_unlocked(equipped_u_skill):
 		equipped_u_skill = "zero"
+
 	var rs = get_node_or_null("/root/RunState")
 	if rs != null and rs.has_method("apply_from_save"):
 		rs.apply_from_save()
 	emit_signal("save_changed")
 
+func save_weapons_state(eq: Array[String], bag: Array[String]) -> void:
+	if freeze_disk_writes:
+		return
+	equipped_weapons.clear()
+	for w in eq:
+		if WeaponDB.WEAPONS.has(w) and not equipped_weapons.has(w) and equipped_weapons.size() < 3:
+			equipped_weapons.append(w)
+	if equipped_weapons.is_empty():
+		equipped_weapons = ["katana"]
+	weapon_bag.clear()
+	for bw in bag:
+		if WeaponDB.WEAPONS.has(bw) and not equipped_weapons.has(bw) and not weapon_bag.has(bw):
+			weapon_bag.append(bw)
+	save_current()
+
 func save_current() -> void:
+	if freeze_disk_writes:
+		return
+	# 存档保存【永久进化进度 + 已获得武器】（死亡不掉武器，仅掉落本局装备与饰品）
 	_ensure_save_dir()
 	var data = {
 		"version": SAVE_VERSION,
@@ -243,15 +217,9 @@ func save_current() -> void:
 		"equipped_u_skill": equipped_u_skill,
 		"total_clears": total_clears,
 		"best_time": best_time,
-		"best_death_kills": best_death_kills,
 		"intro_played": intro_played,
-		"equipped_slots": equipped_slots,
-		"stash_items": stash_items,
-		"weapons": weapons,
-		"weapon_stash": weapon_stash,
-		"native_heart_broken": native_heart_broken,
-		"first_equip_quoted": first_equip_quoted,
-		"old_wrench_greeted": old_wrench_greeted
+		"equipped_weapons": equipped_weapons,
+		"weapon_bag": weapon_bag,
 	}
 	var target_path = _get_slot_path(active_slot)
 	var tmp_path = target_path + ".tmp"
@@ -265,7 +233,6 @@ func save_current() -> void:
 	f.flush()
 	f.close()
 
-	# 原子替换：先将旧有效主档备份为 .bak，再将 .tmp 覆盖为主档
 	if FileAccess.file_exists(target_path):
 		DirAccess.copy_absolute(target_path, bak_path)
 		DirAccess.remove_absolute(target_path)
@@ -275,20 +242,16 @@ func save_current() -> void:
 		DirAccess.remove_absolute(tmp_path)
 
 func settle_run_ep(kills: int, total_enemies: int, is_cleared: bool) -> int:
-	# 第4步防刷 EP 经济：
-	# - 通关撤离：基础 +8 EP + 清剿率奖励最高 +5 EP（全清一趟 13 EP，约 2.5~3 趟点满 32 EP 树！）
-	# - 半途阵亡：仅当刷新本档未通关最高击杀纪录时发放差额里程碑 EP（最多累计 6 EP），彻底堵死出门杀两怪按 R 刷点！
+	# EP 结算规则：
+	# - 通关撤离：基础 +8 EP + 清剿率奖励最高 +5 EP（全清 +13 EP）
+	# - 阵亡结算：击杀 < 3 怪防出门送死刷点给 0 EP；击杀 >= 3 怪按真实战果发放 1~6 EP，死亡保留点数！
 	var gained = 0
 	if is_cleared:
 		var ratio = clamp(float(kills) / float(max(total_enemies, 1)), 0.0, 1.0)
 		gained = 8 + int(round(ratio * 5.0))
-		best_death_kills = max(best_death_kills, kills)
 	else:
-		if kills > best_death_kills:
-			var prev_tier = int(floor(float(best_death_kills) / 3.0))
-			var new_tier = min(6, int(floor(float(kills) / 3.0)))
-			gained = max(0, new_tier - prev_tier)
-			best_death_kills = kills
+		if kills >= 3:
+			gained = clampi(int(floor(float(kills) / 3.5)), 1, 6)
 	if gained > 0:
 		add_evo_points(gained)
 	else:
@@ -302,7 +265,7 @@ func reset_slot(slot_idx: int) -> void:
 		if FileAccess.file_exists(fp):
 			DirAccess.remove_absolute(fp)
 	if slot_idx == active_slot:
-		load_slot(active_slot)
+		reset_to_brand_new_game(false)
 	else:
 		emit_signal("save_changed")
 
@@ -362,7 +325,6 @@ func unlock_node(node_id: String) -> bool:
 	var nd = SkillTreeDB.get_node_data(node_id)
 	evo_points -= int(nd["cost"])
 	unlocked_nodes.append(node_id)
-	# 若解锁了首个 K 键主动技且当前未装配，贴心自动装上 K 键！
 	var uk: String = nd.get("unlocks_k", "")
 	if uk != "" and equipped_k_skill == "":
 		equipped_k_skill = uk
@@ -382,7 +344,6 @@ func equip_k_skill(skill_id: String) -> bool:
 	return true
 
 func refund_all_nodes() -> void:
-	# 黑猴式零惩罚免费洗点：全额返还已消耗进化点，随时切换流派！
 	if unlocked_nodes.is_empty():
 		return
 	var refund = 0

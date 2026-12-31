@@ -66,6 +66,7 @@ func _process(delta: float) -> void:
 		RunState.intro_played = true
 		SaveManager.intro_played = true
 		SaveManager.save_current()
+		get_viewport().set_input_as_handled()
 		get_tree().change_scene_to_file("res://scenes/Safehouse.tscn")
 		return
 
@@ -115,8 +116,11 @@ func _draw() -> void:
 		draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, fade))
 
 	if font:
-		draw_string(font, Vector2(24, h - 18), caption, HORIZONTAL_ALIGNMENT_LEFT, w - 150, 10, Color(0.88, 0.92, 0.96, 0.92))
-		draw_string(font, Vector2(w - 130, h - 18), "[Space] 跳过", HORIZONTAL_ALIGNMENT_RIGHT, 110, 8, Color(0.50, 0.56, 0.65, 0.8))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(0.5, 0.5))
+		draw_string(font, Vector2(48, h * 2.0 - 34), caption, HORIZONTAL_ALIGNMENT_LEFT, w * 2.0 - 280, 20, SpineUITheme.TEXT_PRIMARY)
+		var kw = SpineUITheme.draw_keycap(self, font, Vector2(w * 2.0 - 188, h * 2.0 - 54), "SPACE", SpineUITheme.TEXT_SECONDARY, 13, false)
+		draw_string(font, Vector2(w * 2.0 - 178 + kw, h * 2.0 - 36), "跳过", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, SpineUITheme.TEXT_MUTED)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# 底部极细时间进度条
 	var prog = clamp(_t / _total_duration, 0.0, 1.0)
@@ -164,8 +168,8 @@ func _draw_shot1_awakening(w: float, h: float, lt: float, off: Vector2, font: Fo
 
 	# 输液架（1.45s 被徒手掰断！）
 	var iv_x = bed_x + 142.0
-	var snapped = lt >= 1.45
-	if not snapped:
+	var iv_snapped = lt >= 1.45
+	if not iv_snapped:
 		draw_line(Vector2(iv_x, floor_y + off.y), Vector2(iv_x, floor_y - 96.0 + off.y), Color(0.68, 0.76, 0.84), 2.5)
 		draw_rect(Rect2(iv_x - 8, floor_y - 92.0 + off.y, 10, 16), Color(0.35, 0.85, 0.95, 0.55))
 	else:
@@ -196,11 +200,11 @@ func _draw_shot1_awakening(w: float, h: float, lt: float, off: Vector2, font: Fo
 		# 沾红光的断刃冷锋
 		draw_line(Vector2(px + 8, py + 12), Vector2(px + 38, py + 20), Color(0.92, 0.98, 1.0), 2.6)
 
-	# 剧本原版红字终端警告
+	# 剧本原版红字终端警告（2x 高清采样）
 	if font and lt > 0.25:
 		var txt = "[警告：B-000 镇静剂输液中断]"
 		var shown = txt.substr(0, int(clamp((lt - 0.25) / 0.85, 0.0, 1.0) * float(txt.length())))
-		draw_string(font, Vector2(0, 74 + off.y), shown, HORIZONTAL_ALIGNMENT_CENTER, w, 13, Color(1.0, 0.22, 0.30, 0.96))
+		SpineUITheme.draw_world_label(self, font, Vector2(w * 0.5, 74 + off.y), shown, 13, Color(1.0, 0.22, 0.30, 0.96), true)
 
 # ===== 镜头 2：一刀劈穿厚重隔离钢门，冲入暗道 =====
 func _draw_shot2_breakout(w: float, h: float, lt: float, off: Vector2, font: Font) -> void:
@@ -220,7 +224,7 @@ func _draw_shot2_breakout(w: float, h: float, lt: float, off: Vector2, font: Fon
 		draw_rect(Rect2(door_x - 14, floor_y - 122 + off.y, 28, 122), Color(0.18, 0.22, 0.28))
 		draw_rect(Rect2(door_x - 14, floor_y - 122 + off.y, 28, 122), Color(0.95, 0.28, 0.35), false, 2.0)
 		if font:
-			draw_string(font, Vector2(door_x - 42, floor_y - 130 + off.y), "SEALED // B-000", HORIZONTAL_ALIGNMENT_CENTER, 84, 8, Color(1.0, 0.30, 0.38, pulse))
+			draw_string(font, Vector2(door_x - 42, floor_y - 130 + off.y), "隔离封锁 · B-000", HORIZONTAL_ALIGNMENT_CENTER, 84, 8, Color(1.0, 0.30, 0.38, pulse))
 	else:
 		# 门已被劈开，只剩门框 + 飞散碎钢片！
 		var bt = lt - 0.75
@@ -251,7 +255,7 @@ func _draw_shot2_breakout(w: float, h: float, lt: float, off: Vector2, font: Fon
 		draw_line(Vector2(door_x - 130, floor_y - 10 + off.y), Vector2(door_x + 150, floor_y - 118 + off.y), Color(1.0, 1.0, 1.0, sa), 4.0 * sa)
 
 # ===== 镜头 3：雨夜赤巢暗道 -> 抵达温暖微光的安全屋「老扳手」门口 =====
-func _draw_shot3_arrive_safehouse(w: float, h: float, lt: float, off: Vector2, font: Font) -> void:
+func _draw_shot3_arrive_safehouse(w: float, h: float, lt: float, _off: Vector2, font: Font) -> void:
 	var floor_y = h - 76.0
 	draw_rect(Rect2(0, 38, w, h - 80), Color(0.028, 0.032, 0.048))
 

@@ -43,11 +43,11 @@ func _draw() -> void:
 	])
 	draw_colored_polygon(cone, Color(accent_color.r, accent_color.g, accent_color.b, 0.08 + 0.05 * pulse))
 
-	# 6 个微型脊柱光点指示灯
-	for i in range(6):
-		var px = -15.0 + float(i) * 6.0
+	# 5 个微型脊柱插槽指示灯
+	for i in range(5):
+		var px = -12.0 + float(i) * 6.0
 		draw_rect(Rect2(px, 8, 3, 3), Color(accent_color.r, accent_color.g, accent_color.b, 0.45 + 0.4 * pulse))
 
 	var font = ThemeDB.fallback_font
 	if font:
-		draw_string(font, Vector2(-38, -33), station_title, HORIZONTAL_ALIGNMENT_CENTER, 76, 8, Color(accent_color.r, accent_color.g, accent_color.b, 0.92))
+		SpineUITheme.draw_world_label(self, font, Vector2(0, -33), station_title, 7, Color(accent_color.r, accent_color.g, accent_color.b, 0.92), true)

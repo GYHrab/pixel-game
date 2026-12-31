@@ -71,6 +71,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		visible = not visible
 
 func _build_ui() -> void:
+	add_theme_stylebox_override("panel", SpineUITheme.make_panel_style(SpineUITheme.CYBER_CYAN, 0.94, 3.0))
 	var root = VBoxContainer.new()
 	root.add_theme_constant_override("separation", 4)
 	add_child(root)

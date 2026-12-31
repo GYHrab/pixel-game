@@ -6,6 +6,8 @@ const RopeScript = preload("res://entities/ClimbableRope.gd")
 const ModStationScript = preload("res://entities/ModStation.gd")
 const LoadoutUIScript = preload("res://ui/LoadoutUI.gd")
 const SkillTreeUIScript = preload("res://ui/SkillTreeUI.gd")
+const PauseMenuUIScript = preload("res://ui/PauseMenuUI.gd")
+const MoveListUIScript = preload("res://ui/MoveListUI.gd")
 
 @onready var player: CharacterBody2D = $Player
 @onready var minimal_hud: MinimalHUD = $HUD/MinimalHUD
@@ -16,21 +18,35 @@ var _test_station: Node2D = null
 var _evo_pillar_pos: Vector2 = Vector2(146, 286)
 var _loadout_ui: LoadoutUI = null
 var _skill_tree_ui: SkillTreeUI = null
+var _pause_menu: PauseMenuUI = null
+var _move_list_ui: MoveListUI = null
 var _backup_ep: int = 0
 var _backup_nodes: Array[String] = []
 var _backup_k: String = ""
+var _backup_slots: Array[String] = []
+var _backup_stash: Array[String] = []
+var _backup_weapons: Array[String] = []
+var _backup_weapon_bag: Array[String] = []
+var _backup_heart_broken: bool = false
 
 func _ready() -> void:
-	_build_sandbox_geometry()
-	_spawn_test_dummies()
-	RunState.apply_to_player(player)
-	player.combat.add_weapon("hammer")  # Q 键携带 2 把，第 3 把（穿刺枪）在武器背包里，按 B 随时替换！
-	dev_panel.setup(player.movement, player.combat, player.parry, player.innate_skill)
-
-	# 备份主存档进化树状态：沙盒里可随便 +10 测试 EP、试全分支，按 F2 退出时自动还原不污染主档！
+	# 开启沙盒写盘隔离锁：沙盒内加 EP、点技能、换锤子/长枪、试装备绝不写盘污染主流程！
+	SaveManager.freeze_disk_writes = true
 	_backup_ep = SaveManager.evo_points
 	_backup_nodes = SaveManager.unlocked_nodes.duplicate()
 	_backup_k = SaveManager.equipped_k_skill
+	_backup_slots = RunState.equipped_slots.duplicate()
+	_backup_stash = RunState.stash_items.duplicate()
+	_backup_weapons = RunState.equipped_weapons.duplicate()
+	_backup_weapon_bag = RunState.weapon_bag.duplicate()
+	_backup_heart_broken = RunState.native_heart_broken
+
+	_build_sandbox_geometry()
+	_spawn_test_dummies()
+	RunState.apply_to_player(player)
+	player.combat.add_weapon("hammer", false)  # 沙盒默认带第 2 把练切手，不抢初始主手
+	player.combat.add_weapon("spear", false)   # 沙盒默认带满 3 把武器便于测试 1/2/3 与 Q
+	dev_panel.setup(player.movement, player.combat, player.parry, player.innate_skill)
 
 	# 沙盒专属【全图鉴自由改装台】+【全武器背包】+【翡翠进化树测试柱】
 	_loadout_ui = LoadoutUIScript.new()
@@ -40,16 +56,29 @@ func _ready() -> void:
 
 	_skill_tree_ui = SkillTreeUIScript.new()
 	$HUD.add_child(_skill_tree_ui)
+	_pause_menu = PauseMenuUIScript.new()
+	_pause_menu.confirm_on_leave = false
+	_pause_menu.scene_subtitle = "赤巢实战模拟舱（退出自动还原）"
+	_pause_menu.can_open_callback = func() -> bool:
+		return (_loadout_ui == null or not _loadout_ui.is_modal_open()) and (_skill_tree_ui == null or not _skill_tree_ui.is_open()) and (_move_list_ui == null or not _move_list_ui.is_open())
+	_pause_menu.on_before_leave = func() -> void:
+		_restore_save_snapshot()
+	$HUD.add_child(_pause_menu)
+	_move_list_ui = MoveListUIScript.new()
+	_move_list_ui.setup(player)
+	_move_list_ui.can_open_callback = func() -> bool:
+		return (_loadout_ui == null or not _loadout_ui.is_modal_open()) and (_skill_tree_ui == null or not _skill_tree_ui.is_open()) and (_pause_menu == null or not _pause_menu.is_open())
+	$HUD.add_child(_move_list_ui)
 
 	_test_station = Node2D.new()
 	_test_station.set_script(ModStationScript)
 	_test_station.position = Vector2(74, 286)
-	_test_station.station_title = "全图鉴测试改装台（自由搭配）"
+	_test_station.station_title = "测试改装台"
 	_test_station.accent_color = Color(0.32, 1.0, 0.82)
 	add_child(_test_station)
 
 	minimal_hud.setup(player)
-	minimal_hud.set_zone_info("赤巢实战模拟舱", "[B]武器包(含穿刺枪)  [E]改装/进化树  [F2]返航")
+	minimal_hud.set_zone_info("赤巢实战模拟舱", "[B]全武器  [F2]返航")
 	player.tech_triggered.connect(func(txt: String): minimal_hud.show_toast(txt, Color(1.0, 0.88, 0.35), 1.6))
 	player.loadout.synergy_triggered.connect(func(txt: String): minimal_hud.show_toast(txt, Color(0.32, 1.0, 0.85), 2.2))
 	queue_redraw()
@@ -58,20 +87,31 @@ func _restore_save_snapshot() -> void:
 	SaveManager.evo_points = _backup_ep
 	SaveManager.unlocked_nodes = _backup_nodes.duplicate()
 	SaveManager.equipped_k_skill = _backup_k
-	SaveManager.save_current()
+	RunState.equipped_slots = _backup_slots.duplicate()
+	RunState.stash_items = _backup_stash.duplicate()
+	RunState.equipped_weapons = _backup_weapons.duplicate()
+	RunState.weapon_bag = _backup_weapon_bag.duplicate()
+	RunState.native_heart_broken = _backup_heart_broken
+	SaveManager.freeze_disk_writes = false
 	SaveManager.emit_signal("save_changed")
 
+func _exit_tree() -> void:
+	if SaveManager.freeze_disk_writes:
+		_restore_save_snapshot()
+
 func _process(_delta: float) -> void:
-	if (_loadout_ui and _loadout_ui.is_modal_open()) or (_skill_tree_ui and _skill_tree_ui.is_open()):
+	if (_loadout_ui and _loadout_ui.is_modal_open()) or (_skill_tree_ui and _skill_tree_ui.is_open()) or (_pause_menu != null and _pause_menu.is_open()) or (_move_list_ui != null and _move_list_ui.is_open()):
 		minimal_hud.set_prompt("")
 		return
 	if Input.is_action_just_pressed("restart"):
 		_restore_save_snapshot()
+		get_viewport().set_input_as_handled()
 		Engine.time_scale = 1.0
 		get_tree().reload_current_scene()
 		return
 	if Input.is_action_just_pressed("switch_scene"):
 		_restore_save_snapshot()
+		get_viewport().set_input_as_handled()
 		Engine.time_scale = 1.0
 		get_tree().change_scene_to_file("res://scenes/Safehouse.tscn")
 		return
@@ -191,4 +231,4 @@ func _draw() -> void:
 	draw_rect(Rect2(ep.x - 4, ep.y - 16, 8, 20), Color(0.32, 0.98, 0.78, 0.55))
 	var font = ThemeDB.fallback_font
 	if font:
-		draw_string(font, Vector2(ep.x - 24, ep.y - 30), "进化树 [E]", HORIZONTAL_ALIGNMENT_CENTER, 48, 8, Color(0.38, 1.0, 0.82))
+		SpineUITheme.draw_world_label(self, font, Vector2(ep.x, ep.y - 30), "进化树 [E]", 8, Color(0.38, 1.0, 0.82), true)

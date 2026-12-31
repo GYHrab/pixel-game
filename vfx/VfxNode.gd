@@ -158,4 +158,5 @@ func _draw() -> void:
 		if font:
 			var c = color
 			c.a = clamp(t * 1.4, 0.0, 1.0)
-			draw_string(font, Vector2(-8, 0), float_text, HORIZONTAL_ALIGNMENT_CENTER, -1, float_size, c)
+			SpineUITheme.draw_world_label(self, font, Vector2(0.8, 0.8), float_text, float_size, Color(0.0, 0.0, 0.0, c.a * 0.78), true)
+			SpineUITheme.draw_world_label(self, font, Vector2.ZERO, float_text, float_size, c, true)

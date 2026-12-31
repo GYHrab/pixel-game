@@ -10,12 +10,19 @@ const HazardScript = preload("res://entities/HazardPool.gd")
 const ModStationScript = preload("res://entities/ModStation.gd")
 const PickupScript = preload("res://entities/ImplantPickup.gd")
 const RackScript = preload("res://entities/WeaponRack.gd")
+const RunResultScript = preload("res://ui/RunResultUI.gd")
+const PauseMenuUIScript = preload("res://ui/PauseMenuUI.gd")
+const MoveListUIScript = preload("res://ui/MoveListUI.gd")
+const OnboardingHUDScript = preload("res://ui/OnboardingHUD.gd")
 
 @onready var player: CharacterBody2D = $Player
 @onready var minimal_hud: MinimalHUD = $HUD/MinimalHUD
-@onready var banner_label: Label = $HUD/BannerLabel
 @onready var dev_panel: DevPanel = $HUD/DevPanel
 @onready var loadout_ui: LoadoutUI = $HUD/LoadoutUI
+var result_ui: RunResultUI = null
+var _pause_menu: PauseMenuUI = null
+var _move_list_ui: MoveListUI = null
+var _onboarding_hud: OnboardingHUD = null
 
 # 《死亡细胞》式反雕网格地牢参数（1格 = 28px，单层走廊净高 4 格 = 112px，楼板厚 2 格 = 56px！）
 # 在 1.68x 镜头下，一屏同时框住厚重顶板 + 紧凑当前走廊 + 厚重地板 + 上下层可偷窥的相邻密室！
@@ -30,13 +37,16 @@ var _oneway_grates: Array = []   # 单向穿透青色铁网平台
 var _static_layer: Node2D = null # 静态墙体/砖纹/局部光源/铁网单次缓存层（零额外 FPS 损耗）
 var _fog_layer: Node2D = null    # 高层级房间战争迷雾遮罩
 
-var _banner_timer: float = 2.2
 var _clear_return_timer: float = 0.0
 var _elapsed: float = 0.0
 var _total_enemies: int = 0
 var _kills: int = 0
 var _is_dead: bool = false
 var _is_cleared: bool = false
+var _gate_unlocked: bool = false
+var _gatekeepers: Array = []
+var _gatekeepers_max_hp: int = 0
+var _gatekeepers_engaged: bool = false
 
 # 4F 终点逃生电梯（停机坪地板 y = 10 * 28 = 280，电梯底边紧贴 y=280）
 var _exit_pos: Vector2 = Vector2(131.0 * TILE, 10.0 * TILE - 36.0)
@@ -45,23 +55,37 @@ var _exit_size: Vector2 = Vector2(46.0, 72.0)
 # 2F 废弃黑诊所专属【神经改装手术台】（floor y = 22 * 28 = 616）
 var _mod_station_pos: Vector2 = Vector2(33.5 * TILE, 22.0 * TILE - 16.0)
 
-# 全图 10 处散落插件胶囊（覆盖核心/装备/全 6 件饰品，分布于主路高台、B1 密室与 3F 隐藏库）
-var _implant_spawns: Array = [
-	{"pos": Vector2(24.0 * TILE, 28.0 * TILE - 8.0),  "id": "cyber_coil"},    # 1F 前哨窄廊（赛博饰品）
-	{"pos": Vector2(46.5 * TILE, 28.0 * TILE - 8.0),  "id": "flesh_fang"},    # 1F 封锁岔道（血肉饰品）
-	{"pos": Vector2(29.5 * TILE, 34.0 * TILE - 8.0),  "id": "cyber_chest"},   # B1 毒液暗渠左干地（赛博核心）
-	{"pos": Vector2(53.0 * TILE, 34.0 * TILE - 8.0),  "id": "flesh_gland"},   # B1 毒液暗渠右密室（血肉核心）
-	{"pos": Vector2(65.5 * TILE, 20.0 * TILE - 8.0),  "id": "cyber_blade"},   # 中庭顶层高架（赛博饰品）
-	{"pos": Vector2(72.5 * TILE, 24.0 * TILE - 8.0),  "id": "flesh_marrow"},  # 中庭东侧铁网（血肉饰品）
-	{"pos": Vector2(26.5 * TILE, 22.0 * TILE - 8.0),  "id": "flesh_spring"},  # 2F 黑诊所手术室（血肉装备）
-	{"pos": Vector2(46.0 * TILE, 22.0 * TILE - 8.0),  "id": "cyber_eye"},     # 2F 黑诊所东廊（赛博装备）
-	{"pos": Vector2(50.0 * TILE, 16.0 * TILE - 8.0),  "id": "cyber_lens"},    # 3F 曜石监控中段（赛博饰品）
-	{"pos": Vector2(101.0 * TILE, 16.0 * TILE - 8.0), "id": "flesh_tendon"},  # 3F-东隐藏精英暗库（血肉饰品）
+# 全图 10 处散落插件胶囊锚点（从 B1 最底层一路向上铺至 3F 暗库，每局随机洗牌填入，死亡掉落重洗）
+var _implant_anchors: Array[Vector2] = [
+	Vector2(20.5 * TILE, 34.0 * TILE - 8.0),   # B1 排污前巷
+	Vector2(26.5 * TILE, 34.0 * TILE - 8.0),   # B1 毒液暗渠左干地
+	Vector2(21.0 * TILE, 28.0 * TILE - 8.0),   # 1F 断尾储藏岔道
+	Vector2(50.5 * TILE, 28.0 * TILE - 8.0),   # 1F 黑市封锁前廊
+	Vector2(65.5 * TILE, 20.0 * TILE - 8.0),   # 中庭顶层高架
+	Vector2(72.5 * TILE, 24.0 * TILE - 8.0),   # 中庭东侧铁网
+	Vector2(26.5 * TILE, 22.0 * TILE - 8.0),   # 2F 黑诊所手术室
+	Vector2(46.0 * TILE, 22.0 * TILE - 8.0),   # 2F 黑诊所东廊
+	Vector2(50.0 * TILE, 16.0 * TILE - 8.0),   # 3F 曜石监控中段
+	Vector2(101.0 * TILE, 16.0 * TILE - 8.0),  # 3F-东隐藏精英暗库
+]
+
+# 全图 6 处候选武器架点位（B1 -> 3F 随机抽取尚未拥有的武器刷新点）
+var _weapon_rack_anchors: Array[Vector2] = [
+	Vector2(31.8 * TILE, 32.0 * TILE - 8.0),   # B1 毒液暗渠浮桥
+	Vector2(24.5 * TILE, 28.0 * TILE - 8.0),   # 1F 断尾储藏岔道深处
+	Vector2(42.0 * TILE, 28.0 * TILE - 8.0),   # 1F 黑市封锁前廊中段
+	Vector2(58.5 * TILE, 22.0 * TILE - 8.0),   # 中庭 2F 西口
+	Vector2(40.5 * TILE, 22.0 * TILE - 8.0),   # 2F 黑诊所长廊
+	Vector2(67.0 * TILE, 16.0 * TILE - 8.0),   # 3F 曜石监控廊东侧
 ]
 
 func _ready() -> void:
 	player.sandbox_auto_heal = false
+	# 严格从最底层 B1 废料排口进入第一关，逐层向上突围至 4F 停机坪！
+	player.global_position = Vector2(5.5 * TILE, 34.0 * TILE - 12.0)
+	$Background.visible = false
 	_build_honeycomb_dungeon()
+	_setup_level_parallax()
 	_setup_static_building_layer()
 	_spawn_interactive_props()
 	_spawn_tactical_enemies()
@@ -72,11 +96,30 @@ func _ready() -> void:
 	loadout_ui.setup(player.loadout)
 	minimal_hud.setup(player)
 	minimal_hud.set_minimap_data(_rooms, _exit_pos, _mod_station_pos)
+	result_ui = RunResultScript.new()
+	$HUD.add_child(result_ui)
+	_pause_menu = PauseMenuUIScript.new()
+	_pause_menu.confirm_on_leave = true
+	_pause_menu.scene_subtitle = "赤巢底层 · 断尾封锁区"
+	_pause_menu.can_open_callback = func() -> bool:
+		return not _is_dead and not _is_cleared and not loadout_ui.is_modal_open() and (_move_list_ui == null or not _move_list_ui.is_open())
+	_pause_menu.on_before_leave = func() -> void:
+		if not _is_dead and not _is_cleared:
+			RunState.on_run_death()
+	$HUD.add_child(_pause_menu)
+	_onboarding_hud = OnboardingHUDScript.new()
+	_onboarding_hud.setup(player, "ward")
+	$HUD.add_child(_onboarding_hud)
+	_move_list_ui = MoveListUIScript.new()
+	_move_list_ui.setup(player)
+	_move_list_ui.can_open_callback = func() -> bool:
+		return not _is_dead and not _is_cleared and not loadout_ui.is_modal_open() and (_pause_menu == null or not _pause_menu.is_open())
+	_move_list_ui.movelist_opened.connect(_onboarding_hud.mark_movelist_opened)
+	$HUD.add_child(_move_list_ui)
 	player.tech_triggered.connect(_on_tech_triggered)
 	player.player_died.connect(_on_player_died)
 
-	banner_label.text = "[赤巢底层 · 断尾封锁区]  —  杀穿赤巢防线，冲破顶部升层封锁闸"
-	banner_label.visible = true
+	minimal_hud.show_toast("赤巢底层 · 断尾封锁区  —  冲破顶部升层封锁闸", SpineUITheme.CYBER_CYAN, 2.6)
 	queue_redraw()
 
 func _on_tech_triggered(txt: String) -> void:
@@ -84,22 +127,34 @@ func _on_tech_triggered(txt: String) -> void:
 
 func _on_player_died() -> void:
 	_is_dead = true
+	# 死亡瞬间立即清空本局全部装备与地图拾取的额外武器，仅保留结算后的进化点 EP！
+	RunState.on_run_death()
+	RunState.last_run_kills = _kills
+	RunState.last_run_total = _total_enemies
+	RunState.last_run_time = _elapsed
 	var gained_ep = SaveManager.settle_run_ep(_kills, _total_enemies, false)
-	var ep_note = ("+%d 里程碑EP (总 %d EP)" % [gained_ep, SaveManager.evo_points]) if gained_ep > 0 else ("当前 %d EP" % SaveManager.evo_points)
 	var cause = str(player.last_damage_source) if "last_damage_source" in player else "未知伤害"
-	banner_label.text = "[生命体征中断]  致死: %s   清剿 %d/%d   %s\n[R] 重开封锁区   |   [E] 回安全屋点亮进化树" % [cause, _kills, _total_enemies, ep_note]
-	banner_label.modulate = Color(1.0, 0.25, 0.35, 1.0)
-	banner_label.visible = true
+	if minimal_hud:
+		minimal_hud.set_suppressed(true)
+	if result_ui:
+		result_ui.show_death(cause, _kills, _total_enemies, _elapsed, gained_ep, SaveManager.evo_points)
 
 func _process(delta: float) -> void:
+	if _onboarding_hud != null:
+		_onboarding_hud.set_suppressed(_is_dead or _is_cleared or loadout_ui.is_modal_open() or (_pause_menu != null and _pause_menu.is_open()) or (_move_list_ui != null and _move_list_ui.is_open()))
+	if (_pause_menu != null and _pause_menu.is_open()) or (_move_list_ui != null and _move_list_ui.is_open()):
+		minimal_hud.set_prompt("")
+		return
 	if _is_dead and Input.is_action_just_pressed("restart"):
-		RunState.sync_from_player(player)
-		RunState.on_run_death()
+		# 绝不可再调 sync_from_player(player)，否则会把死者身上的装备/副武器写回 RunState！
+		get_viewport().set_input_as_handled()
 		Engine.time_scale = 1.0
 		get_tree().reload_current_scene()
 		return
 	if OS.is_debug_build() and Input.is_action_just_pressed("switch_scene"):
-		RunState.sync_from_player(player)
+		if not _is_dead:
+			RunState.sync_from_player(player)
+		get_viewport().set_input_as_handled()
 		Engine.time_scale = 1.0
 		get_tree().change_scene_to_file("res://scenes/Sandbox.tscn")
 		return
@@ -107,10 +162,17 @@ func _process(delta: float) -> void:
 	if _is_dead:
 		minimal_hud.set_prompt("")
 		if Input.is_action_just_pressed("interact"):
-			RunState.sync_from_player(player)
-			RunState.on_run_death()
+			get_viewport().set_input_as_handled()
 			Engine.time_scale = 1.0
 			get_tree().change_scene_to_file("res://scenes/Safehouse.tscn")
+		return
+
+	if not _is_cleared and not loadout_ui.is_modal_open() and Input.is_action_just_pressed("restart"):
+		# 存活中手动按 R 放弃本局重开：同样按阵亡规则清空临时装备与额外武器，防刷装！
+		RunState.on_run_death()
+		get_viewport().set_input_as_handled()
+		Engine.time_scale = 1.0
+		get_tree().reload_current_scene()
 		return
 
 	if _is_cleared:
@@ -121,17 +183,22 @@ func _process(delta: float) -> void:
 		return
 
 	_elapsed += delta
-	if _banner_timer > 0.0:
-		_banner_timer -= delta
-		if _banner_timer <= 0.0:
-			banner_label.visible = false
 
 	var alive_enemies = get_tree().get_nodes_in_group("enemies").size()
 	_kills = _total_enemies - alive_enemies
+	var gatekeepers_left = _count_alive_gatekeepers()
+	if not _gate_unlocked and gatekeepers_left == 0:
+		_gate_unlocked = true
+		minimal_hud.show_toast("4F 守关精英已肃清 — 升层货运梯解锁!", SpineUITheme.CLEAR_GREEN, 2.4)
+		JuiceManager.play_parry_sfx(true)
 	_update_room_fog(delta)
 
 	var room_name = _get_current_room_name(player.global_position)
+	var room_idx: int = _get_current_room_index(player.global_position)
 	minimal_hud.set_zone_info(room_name, "清剿 %d/%d" % [_kills, _total_enemies])
+	_update_gatekeeper_elite_hud(room_idx)
+	if _onboarding_hud != null:
+		_onboarding_hud.set_ward_room_index(room_idx)
 
 	if loadout_ui.is_modal_open():
 		minimal_hud.set_prompt("")
@@ -143,9 +210,8 @@ func _process(delta: float) -> void:
 	var near_pickup = _find_nearby_pickup()
 
 	if near_exit:
-		var req_kills = int(ceil(float(_total_enemies) * 0.65))
-		if _kills < req_kills:
-			minimal_hud.set_prompt("升层封锁闸已锁死 — 需再清剿 %d 名守卫 (%d/%d)" % [req_kills - _kills, _kills, req_kills])
+		if gatekeepers_left > 0:
+			minimal_hud.set_prompt("升层货运梯已封锁 — 请先肃清 4F 守关精英小队（剩余 %d 名）" % gatekeepers_left)
 		else:
 			minimal_hud.set_prompt("[E] 强启「赤巢升层货运梯」— 结算返航安全屋")
 			if Input.is_action_just_pressed("interact"):
@@ -156,18 +222,23 @@ func _process(delta: float) -> void:
 			loadout_ui.open_workstation(near_station.station_title)
 	elif near_rack != null:
 		var w = WeaponDB.get_weapon(near_rack.weapon_id)
-		var bag_hint = "（武器栏已满，将收入背包按 B 替换）" if player.combat.weapons.size() >= 2 else "（装入 Q 键副手槽）"
-		minimal_hud.set_prompt("[E] 拾取武器【%s】%s" % [w["name"], bag_hint])
+		var k_e = SettingsManager.get_key_label("interact")
+		var k_q = SettingsManager.get_key_label("switch_weapon")
+		var k_b = "B"
+		var is_full = player.combat.weapons.size() >= RunState.MAX_EQUIPPED_WEAPONS
+		var bag_hint = "（手持已满，将收入背包按 %s 替换）" % k_b if is_full else "（拾取后直接上手）"
+		minimal_hud.set_prompt("[%s] 拾取武器【%s】%s" % [k_e, w["name"], bag_hint])
 		if Input.is_action_just_pressed("interact"):
-			var res = player.combat.add_weapon(near_rack.weapon_id)
+			var res = player.combat.add_weapon(near_rack.weapon_id, true)
 			if res == "equipped" or res == "bag":
 				near_rack.mark_taken()
-				RunState.record_run_weapon(near_rack.weapon_id)
+				RunState.record_run_weapon(near_rack.weapon_id, res == "bag")
 				RunState.sync_from_player(player)
 				if res == "equipped":
-					minimal_hud.show_toast("获得武器【%s】 — 按 Q 秒切 / B 开背包!" % w["name"], Color(0.32, 0.98, 1.0), 2.2)
+					var slot_num = player.combat.active_idx + 1
+					minimal_hud.show_toast("已上手【%s】（槽 %d）— 按 %s 切回上一把" % [w["name"], slot_num, k_q], Color(0.32, 0.98, 1.0), 2.2)
 				else:
-					minimal_hud.show_toast("武器栏已满(2/2)，【%s】已进背包 — 按 B 替换!" % w["name"], Color(1.0, 0.88, 0.35), 2.4)
+					minimal_hud.show_toast("手持已满(%d/%d)，【%s】已收入背包（按 %s 替换）" % [RunState.MAX_EQUIPPED_WEAPONS, RunState.MAX_EQUIPPED_WEAPONS, w["name"], k_b], Color(1.0, 0.88, 0.35), 2.4)
 	elif near_pickup != null:
 		var pd = EquipmentDB.get_item(near_pickup.item_id)
 		var ftag = "赛博" if pd.get("faction", "") == "cyber" else "血肉"
@@ -199,6 +270,36 @@ func _find_nearby_pickup() -> Node2D:
 			return pk
 	return null
 
+func _count_alive_gatekeepers() -> int:
+	var n = 0
+	for gk in get_tree().get_nodes_in_group("exit_gatekeepers"):
+		if is_instance_valid(gk) and "health" in gk and gk.health and not gk.health.is_dead:
+			n += 1
+	return n
+
+func _update_gatekeeper_elite_hud(room_idx: int) -> void:
+	if minimal_hud == null:
+		return
+	if _gatekeepers_max_hp <= 0:
+		var total_max: int = 0
+		for gk in _gatekeepers:
+			if is_instance_valid(gk) and "health" in gk and gk.health:
+				total_max += gk.health.max_hp
+		_gatekeepers_max_hp = total_max
+	var cur_hp: int = 0
+	var in_rooftop: bool = (room_idx >= 0 and room_idx < _rooms.size() and str(_rooms[room_idx].get("style", "")) == "rooftop")
+	var any_triggered: bool = in_rooftop or (player.global_position.x >= 112.5 * TILE)
+	for gk in _gatekeepers:
+		if not is_instance_valid(gk) or not ("health" in gk) or gk.health == null:
+			continue
+		if not gk.health.is_dead:
+			cur_hp += maxi(0, gk.health.hp)
+		if gk.health.hp < gk.health.max_hp or ("_alerted" in gk and gk._alerted):
+			any_triggered = true
+	if any_triggered:
+		_gatekeepers_engaged = true
+	minimal_hud.update_elite_bar(_gatekeepers_engaged, "赤巢升层闸 · 守关精英", cur_hp, _gatekeepers_max_hp)
+
 func _trigger_stage_clear() -> void:
 	if _is_cleared:
 		return
@@ -216,11 +317,10 @@ func _trigger_stage_clear() -> void:
 	SaveManager.record_stage_clear(_elapsed)
 
 	var clear_rank = "全清屠戮" if _kills >= _total_enemies else ("高烈度突破" if _kills >= int(_total_enemies * 0.8) else "突围撤离")
-	banner_label.text = "[已突破赤巢升层封锁闸 — %s]  +%d EP (总计 %d EP)\n当前试玩版第 1 层完结，正在返航安全屋「老扳手」..." % [
-		clear_rank, gained_ep, SaveManager.evo_points
-	]
-	banner_label.modulate = Color(0.25, 1.0, 0.85, 1.0)
-	banner_label.visible = true
+	if minimal_hud:
+		minimal_hud.set_suppressed(true)
+	if result_ui:
+		result_ui.show_clear(clear_rank, _kills, _total_enemies, _elapsed, gained_ep, SaveManager.evo_points)
 	JuiceManager.spawn_shockwave(self, _exit_pos, 80.0, 6.0, Color(0.25, 1.0, 0.85), 0.35)
 	JuiceManager.play_parry_sfx(true)
 
@@ -229,6 +329,12 @@ func _get_current_room_name(p: Vector2) -> String:
 		if r["rect"].has_point(p):
 			return r["name"]
 	return "蜂窝通道"
+
+func _get_current_room_index(p: Vector2) -> int:
+	for i in range(_rooms.size()):
+		if _rooms[i]["rect"].has_point(p):
+			return i
+	return 99
 
 # =========================================================================
 # 《死亡细胞》式反雕网格建筑生成器（先填满实心厚岩体，再精准雕空走廊、竖井与暗室！）
@@ -271,62 +377,65 @@ func _build_honeycomb_dungeon() -> void:
 	_solid_walls.clear()
 	_oneway_grates.clear()
 
-	# ----- 1. 雕空 11 个高低错落的赤巢底层蜂窝战区（全角色自洽，由赤巢底端逐层杀向升层封锁闸！） -----
-	# [1] 赤巢废料入口 (cols 3..14, rows 24..27, floor y=784)
-	_add_room_zone(3, 24, 14, 27, Color(0.08, 0.11, 0.13), "ward", "赤巢·废料排口", true)
-	# [2] 底层黑市前巷 (cols 15..32, rows 24..27)
-	_add_room_zone(15, 24, 32, 27, Color(0.10, 0.08, 0.11), "corridor", "赤巢·黑市封锁前巷")
-	# [3] 断尾铁栅岔道 (cols 33..54, rows 24..27)
-	_add_room_zone(33, 24, 54, 27, Color(0.11, 0.08, 0.10), "corridor", "赤巢·断尾铁栅岔道")
+	# ----- 1. 雕空 12 个由最底层 B1 逐层攀升至 4F 升层闸的蜂窝战区（B1 -> 1F -> 2F -> 3F -> 4F） -----
+	# [0] B1 最底层起点：赤巢废料排口 (cols 2..10, rows 30..33, floor y=952)
+	_add_room_zone(2, 30, 10, 33, Color(0.06, 0.10, 0.12), "ward", "B1 赤巢·废料排口", true)
+	# [1] B1 首次接敌热身巷 (cols 11..23, rows 30..33, floor y=952)
+	_add_room_zone(11, 30, 23, 33, Color(0.09, 0.08, 0.11), "corridor", "B1 底层·排污前巷")
+	# [2] B1 毒液排污暗渠 + 东端升 1F 竖井 (cols 24..40, rows 30..33, floor y=952)
+	_add_room_zone(24, 30, 40, 33, Color(0.05, 0.10, 0.08), "acid", "B1 毒液排污暗渠")
+	_carve_cells(36, 28, 39, 29)  # B1 -> 1F 攀升井口
 
-	# [4] B1 毒液排污暗渠 (cols 26..56, rows 30..33, floor y=952)
-	_add_room_zone(26, 30, 56, 33, Color(0.05, 0.10, 0.08), "acid", "B1 毒液排污暗渠")
-	_carve_cells(37, 28, 40, 29)
-	_carve_cells(50, 28, 53, 29)
+	# [3] 1F 西侧奖励支线：断尾储藏岔道 (cols 18..34, rows 24..27, floor y=784)
+	_add_room_zone(18, 24, 34, 27, Color(0.10, 0.08, 0.10), "corridor", "1F 断尾储藏岔道")
+	# [4] 1F 主干走廊：黑市封锁前廊 (cols 35..54, rows 24..27, floor y=784)
+	_add_room_zone(35, 24, 54, 27, Color(0.11, 0.08, 0.11), "corridor", "1F 黑市封锁前廊")
 
-	# [5] 赤巢货运吊索井 (cols 55..76, rows 18..27)
+	# [5] 1F-2F 赤巢货运吊索井 (cols 55..76, rows 18..27)
 	_add_room_zone(55, 18, 76, 27, Color(0.07, 0.09, 0.15), "atrium", "赤巢·货运吊索井")
 
-	# [6] 地下黑诊所手术室 (cols 24..54, rows 18..21, floor y=616)
-	_add_room_zone(24, 18, 54, 21, Color(0.10, 0.07, 0.13), "clinic", "赤巢·地下黑诊所")
+	# [6] 2F 地下黑诊所手术室 (cols 24..54, rows 18..21, floor y=616)
+	_add_room_zone(24, 18, 54, 21, Color(0.10, 0.07, 0.13), "clinic", "2F 地下黑诊所")
 	_carve_cells(27, 16, 30, 17)
 
-	# [7] 曜石断尾监控廊 (cols 24..76, rows 12..15, floor y=448)
-	_add_room_zone(24, 12, 76, 15, Color(0.07, 0.10, 0.15), "security", "曜石·断尾监控廊")
+	# [7] 3F 曜石断尾监控廊 (cols 24..76, rows 12..15, floor y=448)
+	_add_room_zone(24, 12, 76, 15, Color(0.07, 0.10, 0.15), "security", "3F 曜石·断尾监控廊")
 
-	# [8] 东翼升层检修井 (cols 77..87, rows 6..15)
+	# [8] 3F-4F 东翼升层检修井 (cols 77..87, rows 6..15)
 	_add_room_zone(77, 6, 87, 15, Color(0.06, 0.07, 0.11), "shaft", "东翼·升层检修井")
 
-	# [9] 断尾高压封锁桥 (cols 88..112, rows 6..9, floor y=280)
-	_add_room_zone(88, 6, 112, 9, Color(0.08, 0.07, 0.13), "skybridge", "断尾·高压封锁桥")
+	# [9] 4F 断尾高压封锁桥 (cols 88..112, rows 6..9, floor y=280)
+	_add_room_zone(88, 6, 112, 9, Color(0.08, 0.07, 0.13), "skybridge", "4F 断尾·高压封锁桥")
 
-	# [10] 地下武装走私暗库 (cols 91..107, rows 12..15, floor y=448)
-	_add_room_zone(91, 12, 107, 15, Color(0.11, 0.08, 0.09), "vault", "赤巢·走私武装暗库")
+	# [10] 3F-东 地下武装走私暗库 (cols 91..107, rows 12..15, floor y=448)
+	_add_room_zone(91, 12, 107, 15, Color(0.11, 0.08, 0.09), "vault", "3F 走私武装暗库")
 	_carve_cells(94, 10, 97, 11)
 
-	# [11] 赤巢升层封锁闸 · 终局防线 (cols 113..134, rows 5..9, floor y=280)
-	_add_room_zone(113, 5, 134, 9, Color(0.04, 0.06, 0.12), "rooftop", "赤巢·升层封锁闸")
+	# [11] 4F 赤巢升层封锁闸 · 终局防线 (cols 113..134, rows 5..9, floor y=280)
+	_add_room_zone(113, 5, 134, 9, Color(0.04, 0.06, 0.12), "rooftop", "4F 赤巢·升层封锁闸")
 
-	# ----- 2. 在房间之间补上顶部 1 格门楣（下方留 3 格=84px 门洞装可踹爆工业门，形成《死亡细胞》厚墙拱门！） -----
+	# ----- 2. 在房间之间补上顶部 1 格门楣（下方留 3 格=84px 门洞装可踹爆工业门） -----
 	var door_cols_and_floors = [
-		{"col": 15, "top_r": 24, "floor_r": 28},  # 门 #1: 病房 -> 1F 前廊
-		{"col": 33, "top_r": 24, "floor_r": 28},  # 门 #2: 1F 前廊 -> 1F 岔道
-		{"col": 55, "top_r": 24, "floor_r": 28},  # 门 #3: 1F 岔道 -> 中庭底层
-		{"col": 55, "top_r": 18, "floor_r": 22},  # 门 #4: 中庭 2F -> 黑诊所东廊
-		{"col": 39, "top_r": 18, "floor_r": 22},  # 门 #5: 黑诊所东廊 -> 手术台间
-		{"col": 42, "top_r": 12, "floor_r": 16},  # 门 #6: 3F 监控廊 1->2
-		{"col": 59, "top_r": 12, "floor_r": 16},  # 门 #7: 3F 监控廊 2->3
-		{"col": 77, "top_r": 12, "floor_r": 16},  # 门 #8: 3F -> 东竖井
-		{"col": 88, "top_r": 6,  "floor_r": 10},  # 门 #9: 东竖井 -> 4F 天桥
-		{"col": 100,"top_r": 6,  "floor_r": 10},  # 门 #10: 4F 天桥中段隔门
-		{"col": 113,"top_r": 6,  "floor_r": 10},  # 门 #11: 4F 天桥 -> 雨夜停机坪终战！
+		{"col": 11, "top_r": 30, "floor_r": 34},  # 门 #1: B1 废料排口 -> B1 排污前巷
+		{"col": 24, "top_r": 30, "floor_r": 34},  # 门 #2: B1 排污前巷 -> B1 毒液暗渠
+		{"col": 35, "top_r": 24, "floor_r": 28},  # 门 #3: 1F 封锁前廊 -> 1F 西侧储藏岔道
+		{"col": 55, "top_r": 24, "floor_r": 28},  # 门 #4: 1F 封锁前廊 -> 中庭底层
+		{"col": 55, "top_r": 18, "floor_r": 22},  # 门 #5: 中庭 2F -> 黑诊所东廊
+		{"col": 39, "top_r": 18, "floor_r": 22},  # 门 #6: 黑诊所东廊 -> 手术台间
+		{"col": 42, "top_r": 12, "floor_r": 16},  # 门 #7: 3F 监控廊 1->2
+		{"col": 59, "top_r": 12, "floor_r": 16},  # 门 #8: 3F 监控廊 2->3
+		{"col": 77, "top_r": 12, "floor_r": 16},  # 门 #9: 3F -> 东竖井
+		{"col": 88, "top_r": 6,  "floor_r": 10},  # 门 #10: 东竖井 -> 4F 天桥
+		{"col": 100,"top_r": 6,  "floor_r": 10},  # 门 #11: 4F 天桥中段隔门
+		{"col": 113,"top_r": 6,  "floor_r": 10},  # 门 #12: 4F 天桥 -> 4F 停机坪终战
 	]
 	for dm in door_cols_and_floors:
 		# 门洞上方 1 格实心厚门楣 (28px)，下方 3 格 (84px) 装可踹爆门
 		_fill_cells(int(dm["col"]), int(dm["top_r"]), int(dm["col"]), int(dm["top_r"]))
 
 	# 几个小型实心战术掩体矮箱（1 格高=28px，可挡红线狙击也能一步跃过）
-	_fill_cells(22, 27, 23, 27)   # 1F 前廊掩体箱
+	_fill_cells(17, 33, 18, 33)   # B1 排污前巷掩体箱
+	_fill_cells(45, 27, 46, 27)   # 1F 前廊掩体箱
 	_fill_cells(64, 27, 65, 27)   # 中庭底层货运箱
 	_fill_cells(50, 15, 51, 15)   # 3F 监控掩体台
 	_fill_cells(121, 9, 122, 9)   # 4F 停机坪配电箱掩体
@@ -338,15 +447,11 @@ func _build_honeycomb_dungeon() -> void:
 
 	# ----- 4. 铺设单向穿透青色铁网（严格 2 格 = 56px 垂直步进，单跳直上、按 S 丝滑下穿！） -----
 	_oneway_grates = [
-		# 1F <-> B1 两个垂降井口与中间跳台
-		Rect2(37.0 * TILE, 28.0 * TILE, 4.0 * TILE, 8.0),
-		Rect2(37.0 * TILE, 30.0 * TILE, 4.0 * TILE, 8.0),
-		Rect2(37.0 * TILE, 32.0 * TILE, 4.0 * TILE, 8.0),
-		Rect2(50.0 * TILE, 28.0 * TILE, 4.0 * TILE, 8.0),
-		Rect2(50.0 * TILE, 30.0 * TILE, 4.0 * TILE, 8.0),
-		Rect2(50.0 * TILE, 32.0 * TILE, 4.0 * TILE, 8.0),
-		# B1 毒池上方浮桥
-		Rect2(41.5 * TILE, 32.0 * TILE, 6.0 * TILE, 8.0),
+		# B1 毒池上方浮桥 + B1 -> 1F 攀升井三级踏板
+		Rect2(29.2 * TILE, 32.0 * TILE, 5.2 * TILE, 8.0),
+		Rect2(36.0 * TILE, 32.0 * TILE, 4.0 * TILE, 8.0),
+		Rect2(36.0 * TILE, 30.0 * TILE, 4.0 * TILE, 8.0),
+		Rect2(36.0 * TILE, 28.0 * TILE, 4.0 * TILE, 8.0),
 
 		# 1F-2F 垂直吊索中庭交错钢架（每级严控 2 格 = 56px！）
 		Rect2(57.0 * TILE, 26.0 * TILE, 6.0 * TILE, 8.0),
@@ -440,9 +545,9 @@ func _add_oneway_collider(r: Rect2) -> void:
 	add_child(body)
 
 func _spawn_interactive_props() -> void:
-	# 1. 垂吊钢索（紧贴垂降口边缘垂下，还原《死亡细胞》铁链井手感！）
+	# 1. 垂吊钢索（紧贴攀升口边缘垂下，还原铁链井手感）
 	var ropes = [
-		{"pos": Vector2(39.0 * TILE, 26.2 * TILE), "len": 7.0 * TILE},  # 1F -> B1 西井钢索
+		{"pos": Vector2(38.0 * TILE, 25.4 * TILE), "len": 7.6 * TILE},  # B1 -> 1F 攀升钢索
 		{"pos": Vector2(61.0 * TILE, 18.4 * TILE), "len": 8.8 * TILE},  # 中庭左长索
 		{"pos": Vector2(71.0 * TILE, 18.4 * TILE), "len": 8.8 * TILE},  # 中庭右长索
 		{"pos": Vector2(29.0 * TILE, 14.2 * TILE), "len": 7.2 * TILE},  # 2F <-> 3F 西井速爬索
@@ -458,9 +563,10 @@ func _spawn_interactive_props() -> void:
 
 	# 2. 高爆红罐
 	var barrels = [
-		Vector2(26.0 * TILE, 28.0 * TILE - 11.0),
-		Vector2(44.0 * TILE, 28.0 * TILE - 11.0),
-		Vector2(33.0 * TILE, 34.0 * TILE - 11.0),
+		Vector2(15.5 * TILE, 34.0 * TILE - 11.0),
+		Vector2(26.0 * TILE, 34.0 * TILE - 11.0),
+		Vector2(28.0 * TILE, 28.0 * TILE - 11.0),
+		Vector2(48.5 * TILE, 28.0 * TILE - 11.0),
 		Vector2(68.0 * TILE, 28.0 * TILE - 11.0),
 		Vector2(47.0 * TILE, 16.0 * TILE - 11.0),
 		Vector2(66.0 * TILE, 16.0 * TILE - 11.0),
@@ -475,8 +581,8 @@ func _spawn_interactive_props() -> void:
 
 	# 3. 可拾取投掷物
 	var props = [
-		{"pos": Vector2(11.0 * TILE, 28.0 * TILE - 7.0),  "label": "镇静剂瓶"},
-		{"pos": Vector2(36.0 * TILE, 28.0 * TILE - 7.0),  "label": "手术刀"},
+		{"pos": Vector2(8.5 * TILE, 34.0 * TILE - 7.0),   "label": "镇静剂瓶"},
+		{"pos": Vector2(41.0 * TILE, 28.0 * TILE - 7.0),  "label": "手术刀"},
 		{"pos": Vector2(58.0 * TILE, 28.0 * TILE - 7.0),  "label": "玻璃瓶"},
 		{"pos": Vector2(43.0 * TILE, 22.0 * TILE - 7.0),  "label": "手术刀"},
 		{"pos": Vector2(36.0 * TILE, 16.0 * TILE - 7.0),  "label": "金属扳手"},
@@ -489,11 +595,11 @@ func _spawn_interactive_props() -> void:
 		pr.prop_label = pc["label"]
 		add_child(pr)
 
-	# 4. B1 毒液暗渠排污池（位于 cols 35..47，左右均留出宽敞干地！）
+	# 4. B1 毒液暗渠排污池（位于 cols 28.5..35.0，左右均留出宽敞干地）
 	var acid1 = Node2D.new()
 	acid1.set_script(HazardScript)
-	acid1.position = Vector2(35.0 * TILE, 34.0 * TILE - 16.0)
-	acid1.pool_size = Vector2(12.5 * TILE, 16.0)
+	acid1.position = Vector2(28.5 * TILE, 34.0 * TILE - 16.0)
+	acid1.pool_size = Vector2(6.5 * TILE, 16.0)
 	add_child(acid1)
 
 	# 5. 2F 黑诊所专属【神经改装手术台】
@@ -504,26 +610,38 @@ func _spawn_interactive_props() -> void:
 	station.accent_color = Color(0.25, 0.92, 1.0)
 	add_child(station)
 
-	# 6. 10 个实体散落插件胶囊
-	for sp in _implant_spawns:
+	# 6. 随机洗牌刷新 10 个实体插件胶囊（每局不同房间拿到不同装备）
+	var loot_pool: Array[String] = []
+	for iid in EquipmentDB.get_all_ids():
+		var s_id = str(iid)
+		if s_id != "native_heart":
+			loot_pool.append(s_id)
+	loot_pool.shuffle()
+	var anchors_shuffled = _implant_anchors.duplicate()
+	anchors_shuffled.shuffle()
+	var spawn_cnt = min(loot_pool.size(), anchors_shuffled.size())
+	for i in range(spawn_cnt):
 		var pk = Node2D.new()
 		pk.set_script(PickupScript)
-		pk.position = sp["pos"]
-		pk.item_id = sp["id"]
+		pk.position = anchors_shuffled[i]
+		pk.item_id = loot_pool[i]
 		add_child(pk)
 
-	# 7. 两处工业武器架（1F 前廊放重型拆解锤，2F 中庭入口放脊柱穿刺枪）
-	var rack = Node2D.new()
-	rack.set_script(RackScript)
-	rack.weapon_id = "hammer"
-	rack.position = Vector2(19.5 * TILE, 28.0 * TILE - 8.0)
-	add_child(rack)
-
-	var rack_spear = Node2D.new()
-	rack_spear.set_script(RackScript)
-	rack_spear.weapon_id = "spear"
-	rack_spear.position = Vector2(58.0 * TILE, 22.0 * TILE - 8.0)
-	add_child(rack_spear)
+	# 7. 随机刷新尚未拥有的武器（已获得的武器死亡不掉落，不再重复刷出）
+	var drop_weapons: Array[String] = []
+	for wid in WeaponDB.WEAPONS.keys():
+		var w_str = str(wid)
+		if w_str != RunState.STARTER_WEAPON and not RunState.has_weapon(w_str):
+			drop_weapons.append(w_str)
+	drop_weapons.shuffle()
+	var rack_spots = _weapon_rack_anchors.duplicate()
+	rack_spots.shuffle()
+	for wi in range(min(drop_weapons.size(), rack_spots.size())):
+		var rack = Node2D.new()
+		rack.set_script(RackScript)
+		rack.weapon_id = drop_weapons[wi]
+		rack.position = rack_spots[wi] + Vector2(randf_range(-14.0, 14.0), 0.0)
+		add_child(rack)
 
 func _setup_room_fog_layer() -> void:
 	_fog_layer = Node2D.new()
@@ -557,54 +675,65 @@ func _draw_room_fog() -> void:
 	for r in _rooms:
 		var a: float = r["fog"]
 		if a > 0.01:
-			_fog_layer.draw_rect(r["rect"], Color(0.015, 0.02, 0.035, a))
+			var rect: Rect2 = r["rect"]
+			# 中心实雾 + 边缘三阶软过渡羽化带，彻底消除硬边黑矩形假感！
+			var core = rect.grow(-12.0)
+			if core.size.x > 0 and core.size.y > 0:
+				_fog_layer.draw_rect(core, Color(0.015, 0.020, 0.035, a))
+			for step in [0, 1, 2]:
+				var shrink = float(step) * 4.0
+				var band_a = a * (0.28 if step == 0 else (0.22 if step == 1 else 0.16))
+				_fog_layer.draw_rect(rect.grow(-shrink), Color(0.015, 0.020, 0.035, band_a), false, 4.5)
 
 func _spawn_tactical_enemies() -> void:
-	# 渐进式兵种教学曲线 + 每趟随机点位抽取（总计 28 只）
+	# 按楼层递增血量与追击节奏（B1->1F 偏脆慢追击 2~3 刀清，2F 适中，3F->4F 逐步增厚）
 	var room_pools = [
-		# 1. 1F 前廊：2 只纯刀手热身（0 盾 0 狙）
-		{"count": 2, "guaranteed_heavy": 0, "guaranteed_sniper": 0, "anchors": [
-			Vector2(18.0 * TILE, 27.2 * TILE), Vector2(24.5 * TILE, 27.2 * TILE), Vector2(29.5 * TILE, 27.2 * TILE)
+		# 1. B1 排污前巷（tier=1）：2 只偏脆慢速刀手热身（0 盾 0 狙，3 HP）
+		{"tier": 1, "count": 2, "guaranteed_heavy": 0, "guaranteed_sniper": 0, "anchors": [
+			Vector2(14.5 * TILE, 33.2 * TILE), Vector2(20.2 * TILE, 33.2 * TILE), Vector2(22.0 * TILE, 33.2 * TILE)
 		]},
-		# 2. 1F 封锁岔道：3 只（首次引入 1 持盾 + 2 刀手）
-		{"count": 3, "guaranteed_heavy": 1, "guaranteed_sniper": 0, "anchors": [
-			Vector2(36.0 * TILE, 27.2 * TILE), Vector2(42.5 * TILE, 27.2 * TILE),
-			Vector2(47.5 * TILE, 27.2 * TILE), Vector2(52.0 * TILE, 27.2 * TILE)
+		# 2. B1 毒液排污暗渠（tier=1）：3 只（首次引入 1 慢速持盾 + 2 刀手）
+		{"tier": 1, "count": 3, "guaranteed_heavy": 1, "guaranteed_sniper": 0, "anchors": [
+			Vector2(26.8 * TILE, 33.2 * TILE), Vector2(31.8 * TILE, 31.2 * TILE),
+			Vector2(36.8 * TILE, 33.2 * TILE), Vector2(39.0 * TILE, 33.2 * TILE)
 		]},
-		# 3. B1 毒液暗渠：3 只（干地与浮桥，1 持盾 + 2 刀手）
-		{"count": 3, "guaranteed_heavy": 1, "guaranteed_sniper": 0, "anchors": [
-			Vector2(29.0 * TILE, 33.2 * TILE), Vector2(33.5 * TILE, 33.2 * TILE),
-			Vector2(44.5 * TILE, 31.2 * TILE), Vector2(50.5 * TILE, 33.2 * TILE), Vector2(54.0 * TILE, 33.2 * TILE)
+		# 3. 1F 断尾储藏岔道（tier=2）：2 只 1F 刀手（4 HP，2~3 刀清）
+		{"tier": 2, "count": 2, "guaranteed_heavy": 0, "guaranteed_sniper": 0, "anchors": [
+			Vector2(21.5 * TILE, 27.2 * TILE), Vector2(27.0 * TILE, 27.2 * TILE), Vector2(31.8 * TILE, 27.2 * TILE)
 		]},
-		# 4. 中庭：4 只（首次引入 1 狙击 + 1 持盾 + 2 刀手）
-		{"count": 4, "guaranteed_heavy": 1, "guaranteed_sniper": 1, "anchors": [
+		# 4. 1F 黑市封锁前廊（tier=2）：3 只（1 持盾 + 2 刀手）
+		{"tier": 2, "count": 3, "guaranteed_heavy": 1, "guaranteed_sniper": 0, "anchors": [
+			Vector2(42.0 * TILE, 27.2 * TILE), Vector2(48.8 * TILE, 27.2 * TILE), Vector2(52.0 * TILE, 27.2 * TILE)
+		]},
+		# 5. 1F-2F 货运吊索井（tier=3）：3 只（首次引入 1 狙击 + 1 持盾 + 1 刀手，适中血量）
+		{"tier": 3, "count": 3, "guaranteed_heavy": 1, "guaranteed_sniper": 1, "anchors": [
 			Vector2(59.0 * TILE, 27.2 * TILE), Vector2(69.5 * TILE, 27.2 * TILE),
 			Vector2(65.0 * TILE, 23.2 * TILE), Vector2(71.0 * TILE, 21.2 * TILE), Vector2(65.5 * TILE, 19.2 * TILE)
 		]},
-		# 5. 2F 废弃黑诊所：3 只（1 持盾 + 2 刀手）
-		{"count": 3, "guaranteed_heavy": 1, "guaranteed_sniper": 0, "anchors": [
+		# 6. 2F 地下黑诊所（tier=3）：3 只（1 持盾 + 2 刀手，适中血量）
+		{"tier": 3, "count": 3, "guaranteed_heavy": 1, "guaranteed_sniper": 0, "anchors": [
 			Vector2(49.5 * TILE, 21.2 * TILE), Vector2(43.5 * TILE, 21.2 * TILE),
 			Vector2(36.0 * TILE, 21.2 * TILE), Vector2(29.0 * TILE, 21.2 * TILE)
 		]},
-		# 6. 3F 曜石监控连廊：4 只混合小队（1 狙击 + 1 持盾 + 2 刀手）
-		{"count": 4, "guaranteed_heavy": 1, "guaranteed_sniper": 1, "anchors": [
+		# 7. 3F 曜石监控连廊（tier=4）：4 只混合小队（1 狙击 + 1 持盾 + 2 刀手）
+		{"tier": 4, "count": 4, "guaranteed_heavy": 1, "guaranteed_sniper": 1, "anchors": [
 			Vector2(35.0 * TILE, 15.2 * TILE), Vector2(46.0 * TILE, 15.2 * TILE),
 			Vector2(54.5 * TILE, 15.2 * TILE), Vector2(64.0 * TILE, 15.2 * TILE), Vector2(71.5 * TILE, 15.2 * TILE)
 		]},
-		# 7. 东翼爬升竖井：2 只刀手（3F -> 4F 爬升截击）
-		{"count": 2, "guaranteed_heavy": 0, "guaranteed_sniper": 0, "anchors": [
+		# 8. 东翼爬升竖井（tier=4）：2 只刀手（3F -> 4F 爬升截击）
+		{"tier": 4, "count": 2, "guaranteed_heavy": 0, "guaranteed_sniper": 0, "anchors": [
 			Vector2(80.5 * TILE, 15.2 * TILE), Vector2(84.5 * TILE, 11.2 * TILE), Vector2(80.5 * TILE, 9.2 * TILE)
 		]},
-		# 8. 3F-东 隐藏精英暗库：2 只（1 持盾精英 + 1 刀手，4F 脚下可偷窥！）
-		{"count": 2, "guaranteed_heavy": 1, "guaranteed_sniper": 0, "anchors": [
+		# 9. 3F-东 走私武装暗库（tier=4）：2 只（1 持盾 + 1 刀手）
+		{"tier": 4, "count": 2, "guaranteed_heavy": 1, "guaranteed_sniper": 0, "anchors": [
 			Vector2(98.5 * TILE, 15.2 * TILE), Vector2(103.5 * TILE, 15.2 * TILE)
 		]},
-		# 9. 4F 高压天桥：2 只混编（1 狙击 + 1 刀手）
-		{"count": 2, "guaranteed_heavy": 0, "guaranteed_sniper": 1, "anchors": [
+		# 10. 4F 高压封锁桥（tier=5）：2 只高阶混编（1 狙击 + 1 刀手）
+		{"tier": 5, "count": 2, "guaranteed_heavy": 0, "guaranteed_sniper": 1, "anchors": [
 			Vector2(93.0 * TILE, 9.2 * TILE), Vector2(104.5 * TILE, 9.2 * TILE), Vector2(109.5 * TILE, 9.2 * TILE)
 		]},
-		# 10. 4F 雨夜停机坪终战：3 只压轴精英（1 持盾 + 1 狙击 + 1 刀手）
-		{"count": 3, "guaranteed_heavy": 1, "guaranteed_sniper": 1, "anchors": [
+		# 11. 4F 雨夜停机坪终战（tier=5 + gatekeeper）：3 只压轴守关精英（清完即解锁电梯）
+		{"tier": 5, "count": 3, "guaranteed_heavy": 1, "guaranteed_sniper": 1, "gatekeeper": true, "anchors": [
 			Vector2(117.5 * TILE, 9.2 * TILE), Vector2(120.0 * TILE, 7.2 * TILE),
 			Vector2(126.5 * TILE, 9.2 * TILE), Vector2(127.0 * TILE, 7.2 * TILE)
 		]},
@@ -625,18 +754,25 @@ func _spawn_tactical_enemies() -> void:
 		while roles.size() < n:
 			roles.append("rusher")
 		roles.shuffle()
+		var is_gk = bool(pool.get("gatekeeper", false))
+		var tier_val: int = int(pool.get("tier", 4))
 		for i in range(n):
-			var pos: Vector2 = anchors[i] + Vector2(randf_range(-12.0, 12.0), 0.0)
+			var pos: Vector2 = anchors[i] + Vector2(randf_range(-10.0, 10.0), 0.0)
 			var role = roles[i]
-			configs.append({"pos": pos, "heavy": (role == "heavy"), "ranged": (role == "sniper")})
+			configs.append({"pos": pos, "heavy": (role == "heavy"), "ranged": (role == "sniper"), "gatekeeper": is_gk, "tier": tier_val})
 
 	_total_enemies = configs.size()
+	_gatekeepers.clear()
+	_gatekeepers_max_hp = 0
+	_gatekeepers_engaged = false
 	for c in configs:
 		var d = CharacterBody2D.new()
 		d.set_script(DummyScript)
 		d.position = c["pos"]
 		d.is_heavy = c["heavy"]
 		d.is_ranged = c["ranged"]
+		d.floor_tier = int(c.get("tier", 4))
+		d.is_gatekeeper = bool(c.get("gatekeeper", false))
 		d.auto_respawn = false
 		d.collision_layer = 2
 		d.collision_mask = 9
@@ -653,7 +789,68 @@ func _spawn_tactical_enemies() -> void:
 		col.shape = shape
 		d.add_child(col)
 
+		if bool(c.get("gatekeeper", false)):
+			d.add_to_group("exit_gatekeepers")
+			_gatekeepers.append(d)
+
 		add_child(d)
+
+func _setup_level_parallax() -> void:
+	# 远景 0.16x 蓝雾高塔群 + 对岸半尺寸货运电梯尺度参照（透过竖井、天桥、楼顶与走廊观察窗可见）
+	var far_p = Parallax2D.new()
+	far_p.scroll_scale = Vector2(0.16, 0.12)
+	far_p.z_index = -8
+	var far_c = Node2D.new()
+	far_c.draw.connect(func():
+		far_c.draw_rect(Rect2(-300, -300, 4600, 1800), Color(0.032, 0.048, 0.082, 1.0))
+		for i in range(22):
+			var tx = -120.0 + float(i) * 190.0
+			var th = 620.0 + float((i * 73) % 340)
+			var ty = 980.0 - th
+			far_c.draw_rect(Rect2(tx, ty, 88.0 + float((i * 29) % 46), th), Color(0.048, 0.070, 0.118, 0.90))
+			if i % 3 == 1:
+				# 对岸远景缩小版货运电梯门（近大远小参照尺）
+				var er = Rect2(tx + 32.0, ty + 140.0, 22.0, 36.0)
+				far_c.draw_line(Vector2(er.get_center().x - 4, ty), Vector2(er.get_center().x - 4, ty + th), Color(0.16, 0.28, 0.40, 0.40), 1.0)
+				far_c.draw_line(Vector2(er.get_center().x + 4, ty), Vector2(er.get_center().x + 4, ty + th), Color(0.16, 0.28, 0.40, 0.40), 1.0)
+				far_c.draw_rect(er, Color(0.06, 0.11, 0.17, 0.92))
+				far_c.draw_rect(er, Color(0.22, 0.62, 0.72, 0.45), false, 1.0)
+	)
+	far_p.add_child(far_c)
+	add_child(far_p)
+	far_c.queue_redraw()
+
+	# 中景 0.42x 巨型跨楼层管道与钢架
+	var mid_p = Parallax2D.new()
+	mid_p.scroll_scale = Vector2(0.42, 0.28)
+	mid_p.z_index = -5
+	var mid_c = Node2D.new()
+	mid_c.draw.connect(func():
+		for gx in range(0, 3900, 260):
+			mid_c.draw_rect(Rect2(gx, -100, 16, 1300), Color(0.038, 0.048, 0.072, 0.88))
+			mid_c.draw_line(Vector2(gx + 16, 120), Vector2(gx + 260, 480), Color(0.07, 0.10, 0.15, 0.55), 3.0)
+	)
+	mid_p.add_child(mid_c)
+	add_child(mid_p)
+	mid_c.queue_redraw()
+
+	# 前景 1.15x 稀疏掠过电缆与钢梁剪影（z_index=14 位于迷雾层之下，绝不挡战斗与交互）
+	var fg_p = Parallax2D.new()
+	fg_p.scroll_scale = Vector2(1.15, 1.04)
+	fg_p.z_index = 14
+	var fg_c = Node2D.new()
+	fg_c.draw.connect(func():
+		for cx in range(280, 4200, 460):
+			fg_c.draw_rect(Rect2(cx, 40, 10, 1020), Color(0.010, 0.013, 0.022, 0.52))
+			var cpts = PackedVector2Array()
+			for s in range(7):
+				var t = float(s) / 6.0
+				cpts.append(Vector2(cx + 90.0 + sin(t * PI) * 18.0, 140.0 + t * 180.0))
+			fg_c.draw_polyline(cpts, Color(0.012, 0.016, 0.026, 0.60), 2.2, true)
+	)
+	fg_p.add_child(fg_c)
+	add_child(fg_p)
+	fg_c.queue_redraw()
 
 func _setup_static_building_layer() -> void:
 	_static_layer = Node2D.new()
@@ -669,7 +866,9 @@ func _draw_static_architecture() -> void:
 		var rect: Rect2 = r["rect"]
 		var col: Color = r["col"]
 		var style: String = r["style"]
-		_static_layer.draw_rect(rect, col)
+		var open_vista = style in ["rooftop", "skybridge", "atrium", "shaft"]
+		var bg_fill = Color(col.r, col.g, col.b, 0.22 if open_vista else 0.78)
+		_static_layer.draw_rect(rect, bg_fill)
 
 		# 暗色石砖横向层纹 + 顶部暗影
 		_static_layer.draw_rect(Rect2(rect.position, Vector2(rect.size.x, min(26.0, rect.size.y * 0.25))), Color(0.01, 0.015, 0.025, 0.48))
@@ -714,7 +913,7 @@ func _draw_static_architecture() -> void:
 				l_idx += 1
 
 		if font:
-			_static_layer.draw_string(font, rect.position + Vector2(10, 16), r["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.75, 0.88, 1.0, 0.34))
+			SpineUITheme.draw_world_label(_static_layer, font, rect.position + Vector2(10, 16), r["name"], 8, Color(0.75, 0.88, 1.0, 0.38), false)
 
 	# 2. 绘制厚重暗色砖石实墙体（深暗厚重基岩 + 顶面块状石砖接缝）
 	for w in _solid_walls:
@@ -749,14 +948,21 @@ func _draw() -> void:
 				var rx = rect.position.x + fmod(float(i) * 39.0 + rain_offset * 0.2, rect.size.x)
 				var ry = rect.position.y + fmod(float(i) * 23.0 + rain_offset, rect.size.y)
 				draw_line(Vector2(rx, ry), Vector2(rx - 4.0, ry + 12.0), Color(0.55, 0.85, 1.0, 0.28), 1.0)
-		elif style == "ward" and player.global_position.x < 16.0 * TILE:
+		elif style == "ward" and player.global_position.x < 12.0 * TILE:
 			var alarm = 0.14 + 0.16 * (0.5 + 0.5 * sin(ms * 0.008))
-			draw_rect(Rect2(rect.position.x + 90, rect.position.y + 2, 56, 4), Color(1.0, 0.18, 0.22, alarm * 2.5))
-			draw_rect(Rect2(rect.position.x + 64, rect.position.y + 6, 108, rect.size.y - 6), Color(1.0, 0.15, 0.2, alarm * 0.40))
+			draw_rect(Rect2(rect.position.x + 74, rect.position.y + 2, 52, 4), Color(1.0, 0.18, 0.22, alarm * 2.5))
+			draw_rect(Rect2(rect.position.x + 52, rect.position.y + 6, 96, rect.size.y - 6), Color(1.0, 0.15, 0.2, alarm * 0.40))
 
 	var pulse = 0.5 + 0.5 * sin(ms * 0.006)
 	var gate_rect = Rect2(_exit_pos - _exit_size * 0.5, _exit_size)
-	draw_rect(gate_rect, Color(0.08, 0.22, 0.28, 0.92))
-	draw_rect(gate_rect, Color(0.25, 0.98, 0.85, 0.65 + pulse * 0.35), false, 2.5)
-	if font:
-		draw_string(font, _exit_pos + Vector2(-34, -44), "升层货运梯 [E]", HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0.35, 1.0, 0.9))
+	var gk_left = _count_alive_gatekeepers()
+	if gk_left > 0:
+		draw_rect(gate_rect, Color(0.20, 0.06, 0.08, 0.92))
+		draw_rect(gate_rect, Color(1.0, 0.22, 0.32, 0.65 + pulse * 0.35), false, 2.5)
+		if font:
+			SpineUITheme.draw_world_label(self, font, _exit_pos + Vector2(0, -44), "货运梯封锁 [余 %d 守卫]" % gk_left, 9, Color(1.0, 0.32, 0.40), true)
+	else:
+		draw_rect(gate_rect, Color(0.06, 0.22, 0.18, 0.92))
+		draw_rect(gate_rect, Color(0.22, 0.94, 0.62, 0.65 + pulse * 0.35), false, 2.5)
+		if font:
+			SpineUITheme.draw_world_label(self, font, _exit_pos + Vector2(0, -44), "升层货运梯 [E]", 9, Color(0.22, 0.94, 0.62), true)

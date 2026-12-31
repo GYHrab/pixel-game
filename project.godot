@@ -19,6 +19,7 @@ config/features=PackedStringArray("4.8", "GL Compatibility")
 JuiceManager="*res://autoload/JuiceManager.gd"
 SaveManager="*res://autoload/SaveManager.gd"
 RunState="*res://autoload/RunState.gd"
+SettingsManager="*res://autoload/SettingsManager.gd"
 
 [display]
 

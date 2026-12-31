@@ -51,9 +51,11 @@ var body: CharacterBody2D = null
 var weapon_vfx: WeaponVfxBase = null
 var _vfx_map: Dictionary = {}
 
-# ===== 双武器槽位（000号开局只有断刃，拿到第 2 把武器解锁 Q 键秒切！） =====
+# ===== 3 槽武器系统（最多手持 3 把，第 4 把起进背包；1/2/3 直切，Q 切回上次武器） =====
+const MAX_EQUIPPED_WEAPONS: int = 3
 var weapons: Array[String] = ["katana"]
 var active_idx: int = 0
+var last_weapon_index: int = -1
 
 var hit_combo_count: int = 0
 var combo_step: int = 0
@@ -119,21 +121,34 @@ func has_second_weapon() -> bool:
 func get_offhand_weapon_id() -> String:
 	if weapons.size() < 2:
 		return ""
+	if last_weapon_index >= 0 and last_weapon_index < weapons.size() and last_weapon_index != active_idx:
+		return weapons[last_weapon_index]
 	return weapons[(active_idx + 1) % weapons.size()]
 
-func add_weapon(weapon_id: String) -> String:
-	# Q 键最多携带 2 把武器：未满 2 把直接装入副手槽，已满 2 把自动收入武器背包（按 B 打开背包替换）！
+func add_weapon(weapon_id: String, auto_equip: bool = true) -> String:
+	# 最多手持 3 把：未满 3 把放入空槽并默认立刻切为当前手持（原武器记为 last_weapon_index 便于 Q 切回）；第 4 把起进背包！
 	if weapons.has(weapon_id):
 		return "already_equipped"
-	if weapons.size() < 2:
+	if weapons.size() < MAX_EQUIPPED_WEAPONS:
+		var prev_idx = active_idx
 		weapons.append(weapon_id)
+		var new_idx = weapons.size() - 1
+		if auto_equip:
+			last_weapon_index = prev_idx
+			active_idx = new_idx
+			cancel_charge()
+			_charge_cancelled_until_release = false
+			_apply_weapon_stats(weapon_id)
+			emit_signal("weapon_switched", weapon_id, false)
+		elif last_weapon_index < 0:
+			last_weapon_index = new_idx
 		return "equipped"
 	return "bag"
 
 func equip_weapon_into_slot(slot_idx: int, weapon_id: String) -> bool:
 	if weapon_id == "" or WeaponDB.get_weapon(weapon_id).is_empty():
 		return false
-	slot_idx = clampi(slot_idx, 0, 1)
+	slot_idx = clampi(slot_idx, 0, MAX_EQUIPPED_WEAPONS - 1)
 	if weapons.has(weapon_id):
 		var old_idx = weapons.find(weapon_id)
 		if old_idx == slot_idx:
@@ -214,12 +229,13 @@ func cancel_charge() -> void:
 	_charge_cancelled_until_release = true
 	_charge_spark_timer = 0.0
 
-func try_switch_weapon(aim_dir: Vector2) -> bool:
-	if weapons.size() < 2 or body == null:
+func try_switch_to_slot(slot_idx: int, aim_dir: Vector2) -> bool:
+	if body == null or slot_idx < 0 or slot_idx >= weapons.size() or slot_idx == active_idx:
 		return false
 	cancel_charge()
 	_charge_cancelled_until_release = false
-	active_idx = (active_idx + 1) % weapons.size()
+	last_weapon_index = active_idx
+	active_idx = slot_idx
 	var new_id = get_active_weapon_id()
 	_apply_weapon_stats(new_id)
 
@@ -239,6 +255,14 @@ func try_switch_weapon(aim_dir: Vector2) -> bool:
 		JuiceManager.spawn_shockwave(body.get_parent(), body.global_position, 24.0, 2.5, Color(0.7, 0.9, 1.0), 0.14)
 		JuiceManager.play_swing_sfx(1)
 	return true
+
+func try_switch_weapon(aim_dir: Vector2) -> bool:
+	if weapons.size() < 2 or body == null:
+		return false
+	var target_idx = last_weapon_index
+	if target_idx < 0 or target_idx >= weapons.size() or target_idx == active_idx:
+		target_idx = (active_idx + 1) % weapons.size()
+	return try_switch_to_slot(target_idx, aim_dir)
 
 func tick(delta: float, attack_pressed: bool, attack_held: bool, aim_dir: Vector2) -> void:
 	if not body:

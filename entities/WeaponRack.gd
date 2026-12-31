@@ -8,7 +8,7 @@ var is_taken: bool = false
 func _ready() -> void:
 	add_to_group("weapon_racks")
 	z_index = 3
-	if RunState.weapon_stash.has(weapon_id) or RunState.weapons.has(weapon_id):
+	if RunState.has_weapon(weapon_id):
 		is_taken = true
 	queue_redraw()
 
@@ -43,10 +43,13 @@ func _draw() -> void:
 			Vector2(6, -19 + bob),
 			Vector2(9, -24 + bob)
 		]), col)
+	elif weapon_id == "katana":
+		draw_line(Vector2(-12, -4 + bob), Vector2(12, -20 + bob), col, 2.2)
+		draw_line(Vector2(-6, -5 + bob), Vector2(-3, -11 + bob), Color(1.0, 0.88, 0.40), 2.0)
 	else:
 		draw_line(Vector2(-10, -6 + bob), Vector2(8, -16 + bob), Color(0.75, 0.8, 0.85), 2.5)
 		draw_rect(Rect2(3, -24 + bob, 12, 14), col)
 		draw_rect(Rect2(3, -24 + bob, 12, 14), Color(1.0, 0.92, 0.5, pulse), false, 1.5)
 	var font = ThemeDB.fallback_font
 	if font:
-		draw_string(font, Vector2(-32, -30 + bob), "%s [E]" % w.get("name", "武器"), HORIZONTAL_ALIGNMENT_CENTER, -1, 8, Color(1.0, 0.78, 0.35, pulse))
+		SpineUITheme.draw_world_label(self, font, Vector2(0, -30 + bob), "%s [E]" % w.get("name", "武器"), 8, Color(1.0, 0.82, 0.38, pulse), true)

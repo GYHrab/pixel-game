@@ -9,6 +9,8 @@ const ProjectileScript = preload("res://entities/Projectile.gd")
 # 3) is_ranged=true -> 红线狙击手（《武士零》细红激光瞄准线 -> 白闪锁定 -> 高速狙击弹 + 贴脸后跳拉扯）
 @export var is_heavy: bool = false
 @export var is_ranged: bool = false
+@export var floor_tier: int = 4      # 1=B1, 2=1F, 3=2F, 4=3F/沙盒标准, 5=4F
+@export var is_gatekeeper: bool = false
 @export var auto_respawn: bool = true
 @export var respawn_delay: float = 2.0
 
@@ -38,6 +40,11 @@ var _attack_cd: float = 0.55
 var _windup_timer: float = 0.0
 var _windup_duration: float = 0.30
 var _combo_followup_left: int = 0
+var _chase_speed: float = 196.0
+var _chase_accel: float = 1040.0
+var _slash_cooldown: float = 0.65
+var _slash_lunge: float = 225.0
+var _allow_double_slash: bool = true
 var _aim_dir: Vector2 = Vector2.LEFT
 var _sniper_locked: bool = false
 var _sniper_lock_point: Vector2 = Vector2.ZERO
@@ -46,8 +53,22 @@ var _evade_cd: float = 0.0
 var _light_hit_streak: int = 0
 var _light_streak_reset: float = 0.0
 var _counter_poise_timer: float = 0.0
+var _floor_shadow_dist: float = 0.0
+var _cached_player: Node2D = null
+var _was_in_fog: bool = false
+
+# 《小骨》风格脚底受击血条状态（满血隐藏，受击即显，白条定格累加 + 快速回缩，致死白闪淡出）
+var _hp_bar_shown: bool = false
+var trail_hp: float = 0.0
+var trail_hold_timer: float = 0.0
+var _death_flash_timer: float = 0.0
+var _death_fade_timer: float = 0.0
+var _death_flash_ratio: float = 0.0
 
 const GRAVITY: float = 1150.0
+const TRAIL_HOLD_DURATION: float = 0.20
+const DEATH_FLASH_DURATION: float = 0.15
+const DEATH_FADE_DURATION: float = 0.14
 
 func _ready() -> void:
 	add_to_group("enemies")
@@ -59,24 +80,110 @@ func _ready() -> void:
 	queue_redraw()
 
 func _init_archetype() -> void:
+	var tier: int = clampi(floor_tier, 1, 5)
 	if is_heavy:
 		body_size = Vector2(20, 28)
-		health.max_hp = 14
 		health.knockback_resist = 1.85
 		shield_intact = true
-		_windup_duration = 0.42
+		_allow_double_slash = false
+		match tier:
+			1:
+				health.max_hp = 6
+				_chase_speed = 66.0
+				_chase_accel = 420.0
+				_windup_duration = 0.50
+				_slash_cooldown = 1.55
+				_slash_lunge = 135.0
+			2:
+				health.max_hp = 8
+				_chase_speed = 76.0
+				_chase_accel = 460.0
+				_windup_duration = 0.48
+				_slash_cooldown = 1.38
+				_slash_lunge = 148.0
+			3:
+				health.max_hp = 11
+				_chase_speed = 88.0
+				_chase_accel = 520.0
+				_windup_duration = 0.44
+				_slash_cooldown = 1.18
+				_slash_lunge = 168.0
+			4:
+				health.max_hp = 14
+				_chase_speed = 98.0
+				_chase_accel = 580.0
+				_windup_duration = 0.42
+				_slash_cooldown = 1.05
+				_slash_lunge = 185.0
+			_:
+				health.max_hp = 20 if is_gatekeeper else 16
+				_chase_speed = 104.0
+				_chase_accel = 620.0
+				_windup_duration = 0.40
+				_slash_cooldown = 0.98
+				_slash_lunge = 195.0
 	elif is_ranged:
 		body_size = Vector2(14, 22)
-		health.max_hp = 6
 		health.knockback_resist = 1.0
 		shield_intact = false
-		_windup_duration = 0.80  # 前 0.58s 红线追踪，最后 0.22s 白金线锁死预警！
+		_allow_double_slash = false
+		_windup_duration = 0.80  # 前 0.58s 红线追踪，最后 0.22s 红白线锁死预警
+		match tier:
+			1:
+				health.max_hp = 3
+			2:
+				health.max_hp = 4
+			3:
+				health.max_hp = 5
+			4:
+				health.max_hp = 6
+			_:
+				health.max_hp = 10 if is_gatekeeper else 8
 	else:
 		body_size = Vector2(14, 22)
-		health.max_hp = 8
 		health.knockback_resist = 1.0
 		shield_intact = false
-		_windup_duration = 0.28
+		match tier:
+			1:
+				health.max_hp = 3
+				_chase_speed = 118.0
+				_chase_accel = 640.0
+				_windup_duration = 0.38
+				_slash_cooldown = 1.25
+				_slash_lunge = 145.0
+				_allow_double_slash = false
+			2:
+				health.max_hp = 4
+				_chase_speed = 138.0
+				_chase_accel = 740.0
+				_windup_duration = 0.34
+				_slash_cooldown = 1.05
+				_slash_lunge = 162.0
+				_allow_double_slash = false
+			3:
+				health.max_hp = 6
+				_chase_speed = 168.0
+				_chase_accel = 880.0
+				_windup_duration = 0.30
+				_slash_cooldown = 0.82
+				_slash_lunge = 195.0
+				_allow_double_slash = true
+			4:
+				health.max_hp = 8
+				_chase_speed = 196.0
+				_chase_accel = 1040.0
+				_windup_duration = 0.28
+				_slash_cooldown = 0.65
+				_slash_lunge = 225.0
+				_allow_double_slash = true
+			_:
+				health.max_hp = 13 if is_gatekeeper else 10
+				_chase_speed = 204.0
+				_chase_accel = 1080.0
+				_windup_duration = 0.27
+				_slash_cooldown = 0.62
+				_slash_lunge = 232.0
+				_allow_double_slash = true
 	health.reset()
 	_alerted = false
 	_sniper_locked = false
@@ -84,6 +191,12 @@ func _init_archetype() -> void:
 	_light_hit_streak = 0
 	_light_streak_reset = 0.0
 	_counter_poise_timer = 0.0
+	_hp_bar_shown = false
+	trail_hp = float(health.max_hp)
+	trail_hold_timer = 0.0
+	_death_flash_timer = 0.0
+	_death_fade_timer = 0.0
+	_death_flash_ratio = 0.0
 
 func has_hyper_armor() -> bool:
 	if _stun_timer > 0.0:
@@ -174,9 +287,20 @@ func apply_homerun_flight(dir_x: float) -> void:
 	health.visual_scale = Vector2(1.55, 0.58)
 	queue_redraw()
 
-func _on_damaged(_amount: int, knockback: Vector2, is_heavy_hit: bool) -> void:
+func _on_damaged(amount: int, knockback: Vector2, is_heavy_hit: bool) -> void:
+	var prev_hp_f: float = float(clampi(health.hp + amount, 0, health.max_hp))
+	if not _hp_bar_shown:
+		trail_hp = float(health.max_hp)
+	else:
+		trail_hp = maxf(trail_hp, prev_hp_f)
+	_hp_bar_shown = true
+	trail_hold_timer = TRAIL_HOLD_DURATION
+
 	_alerted = true
 	_alert_nearby_squad()
+	if health.hp <= 0:
+		queue_redraw()
+		return
 	if has_hyper_armor() and not is_heavy_hit:
 		# 霸体抗打断：照常扣血，但不中断出招前摇也不产生击退硬直！
 		JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, Color(1.0, 0.92, 0.42), 6, 0.16, 0.9)
@@ -245,20 +369,38 @@ func _alert_nearby_squad() -> void:
 				other._alerted = true
 
 func _on_died(_pos: Vector2) -> void:
-	visible = false
+	_hp_bar_shown = true
+	_death_flash_ratio = clampf(trail_hp / float(maxi(1, health.max_hp)), 0.14, 1.0)
+	_death_flash_timer = DEATH_FLASH_DURATION
+	_death_fade_timer = DEATH_FADE_DURATION
 	_windup_timer = 0.0
 	_stun_timer = 0.0
 	_homerun_timer = 0.0
 	_sniper_locked = false
+	velocity = Vector2.ZERO
 	$CollisionShape2D.set_deferred("disabled", true)
 	if auto_respawn:
 		_respawn_timer = respawn_delay
 	else:
-		# 击杀不再逐只即时写档刷 EP，统一在关卡结算（通关/死亡里程碑）发放，彻底堵死出门刷怪按 R 无限刷点！
-		queue_free()
+		# 立即移出 enemies 组，确保击杀计数零延迟更新，本体仅留作 0.29s 致死白闪血条渲染后销毁
+		if is_in_group("enemies"):
+			remove_from_group("enemies")
+	queue_redraw()
 
 func _physics_process(delta: float) -> void:
 	if health.is_dead:
+		if _death_flash_timer > 0.0:
+			_death_flash_timer = maxf(0.0, _death_flash_timer - delta)
+			queue_redraw()
+		elif _death_fade_timer > 0.0:
+			_death_fade_timer = maxf(0.0, _death_fade_timer - delta)
+			queue_redraw()
+		if not auto_respawn:
+			if _death_flash_timer <= 0.0 and _death_fade_timer <= 0.0:
+				queue_free()
+			return
+		if _death_flash_timer <= 0.0 and _death_fade_timer <= 0.0 and visible:
+			visible = false
 		_respawn_timer -= delta
 		if _respawn_timer <= 0.0:
 			global_position = spawn_pos
@@ -270,7 +412,29 @@ func _physics_process(delta: float) -> void:
 			visible = true
 			$CollisionShape2D.disabled = false
 			JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, Color(0.5, 0.9, 1.0), 8, 0.2)
+			queue_redraw()
 		return
+
+	if _hp_bar_shown:
+		var cur_hp_f: float = float(maxi(0, health.hp))
+		if trail_hold_timer > 0.0:
+			trail_hold_timer = maxf(0.0, trail_hold_timer - delta)
+		elif trail_hp > cur_hp_f:
+			trail_hp = move_toward(trail_hp, cur_hp_f, float(maxi(1, health.max_hp)) * 4.2 * delta)
+			queue_redraw()
+
+	# 未揭雾远端房间休眠剔除：已落地且未受击/未惊动时跳过射线、巡逻物理与每帧重绘
+	var in_fog_now: bool = (not auto_respawn) and _is_in_fog()
+	if in_fog_now:
+		if not _alerted and is_on_floor() and _homerun_timer <= 0.0 and _stun_timer <= 0.0 and _hitstun_timer <= 0.0 and _windup_timer <= 0.0:
+			velocity = Vector2.ZERO
+			if not _was_in_fog:
+				_was_in_fog = true
+				queue_redraw()
+			return
+	elif _was_in_fog:
+		_was_in_fog = false
+		queue_redraw()
 
 	if is_on_floor() and velocity.y >= 0.0:
 		if _spike_down_active:
@@ -295,6 +459,15 @@ func _physics_process(delta: float) -> void:
 	_jump_cd = max(0.0, _jump_cd - delta)
 	_evade_cd = max(0.0, _evade_cd - delta)
 	_counter_poise_timer = max(0.0, _counter_poise_timer - delta)
+	if is_on_floor():
+		_floor_shadow_dist = 0.0
+	else:
+		var space_sh = get_world_2d().direct_space_state
+		var fp = global_position + Vector2(0.0, body_size.y * 0.5)
+		var q_sh = PhysicsRayQueryParameters2D.create(fp, fp + Vector2(0.0, 60.0), 9)
+		q_sh.exclude = [self]
+		var h_sh = space_sh.intersect_ray(q_sh)
+		_floor_shadow_dist = (h_sh.position.y - fp.y) if not h_sh.is_empty() else -1.0
 	if _light_streak_reset > 0.0:
 		_light_streak_reset -= delta
 		if _light_streak_reset <= 0.0:
@@ -411,28 +584,29 @@ func _physics_process(delta: float) -> void:
 				var keep_dir = -dir_x if dist < 130.0 else (dir_x if dist > 340.0 else 0.0)
 				velocity.x = move_toward(velocity.x, keep_dir * 75.0, 500.0 * delta)
 		elif is_heavy:
-			# 持盾防暴兵：稳步举盾压迫推进，贴近发动重盾猛砸！
+			# 持盾防暴兵：稳步举盾推进，前两层放缓移速与挥击频率
 			if dist <= 66.0 and abs(to_p.y) <= 44.0 and _attack_cd <= 0.0:
 				_aim_dir = Vector2(dir_x, 0.0)
 				_windup_timer = _windup_duration
 			else:
-				velocity.x = move_toward(velocity.x, dir_x * 98.0, 580.0 * delta)
+				velocity.x = move_toward(velocity.x, dir_x * _chase_speed, _chase_accel * delta)
 		else:
-			# 激进刀手：高速追杀 + 主动跳台追击 + 快节奏 2 连斩！
+			# 刀手：前两层（B1/1F）放缓追击移速且仅单刀挥砍；中高层恢复高速追击与二连斩
 			if dist <= 58.0 and abs(to_p.y) <= 40.0 and _attack_cd <= 0.0:
 				_aim_dir = Vector2(dir_x, 0.0)
-				_combo_followup_left = 1  # 第 1 刀挥完立刻追第 2 刀！
+				_combo_followup_left = 1 if _allow_double_slash else 0
 				_windup_timer = _windup_duration
 			else:
-				velocity.x = move_toward(velocity.x, dir_x * 196.0, 1040.0 * delta)
-				# 玩家在上方高台且在可跳范围内：主动起跳追杀！
+				velocity.x = move_toward(velocity.x, dir_x * _chase_speed, _chase_accel * delta)
+				var j_cd: float = 1.25 if floor_tier <= 2 else 0.72
+				# 玩家在上方高台且在可跳范围内：主动起跳追击
 				if is_on_floor() and _jump_cd <= 0.0 and to_p.y < -36.0 and to_p.y > -120.0 and abs(to_p.x) < 130.0:
 					velocity.y = -355.0
-					_jump_cd = 0.72
+					_jump_cd = j_cd
 				# 前方撞矮障碍自动跳
 				elif is_on_floor() and is_on_wall() and _jump_cd <= 0.0:
 					velocity.y = -320.0
-					_jump_cd = 0.65
+					_jump_cd = j_cd
 		move_and_slide()
 		queue_redraw()
 		return
@@ -461,8 +635,8 @@ func _fire_attack(player: Node2D) -> void:
 		JuiceManager.spawn_burst(get_parent(), global_position + _aim_dir * 12.0, _aim_dir, Color(1.0, 0.92, 0.45), 10, 0.18, 1.3)
 		JuiceManager.play_swing_sfx(3)
 	else:
-		# 挥刀前窜压迫感
-		velocity.x = _aim_dir.x * (185.0 if is_heavy else 225.0)
+		# 挥刀前窜压迫感（按楼层梯度动态缩放前窜冲量）
+		velocity.x = _aim_dir.x * _slash_lunge
 		var arc = VfxNode.new()
 		var arc_r = 46.0 if is_heavy else 38.0
 		var arc_col = Color(1.0, 0.42, 0.15) if is_heavy else Color(1.0, 0.2, 0.32)
@@ -494,7 +668,7 @@ func _fire_attack(player: Node2D) -> void:
 					var src = "持盾重装近战" if is_heavy else "刀手近战"
 					player.receive_enemy_hit(dmg, _aim_dir * (290.0 if is_heavy else 230.0) + Vector2(0, -140.0), src)
 
-		# 激进刀手第 2 连斩追击！
+		# 刀手第 2 连斩追击（仅 2F 及以上启用）
 		if not is_heavy and _combo_followup_left > 0 and not was_parried:
 			_combo_followup_left -= 1
 			if player != null and is_instance_valid(player):
@@ -502,9 +676,9 @@ func _fire_attack(player: Node2D) -> void:
 				if dx != 0.0:
 					facing = dx
 					_aim_dir = Vector2(dx, 0.0)
-			_windup_timer = 0.24
+			_windup_timer = 0.24 if floor_tier >= 4 else 0.28
 		else:
-			_attack_cd = 1.05 if is_heavy else 0.65
+			_attack_cd = _slash_cooldown
 
 func _is_in_fog() -> bool:
 	var pnode = get_parent()
@@ -537,8 +711,11 @@ func _raycast_laser_end(dir: Vector2) -> Vector2:
 	return hit.position if not hit.is_empty() else target
 
 func _get_player() -> Node2D:
+	if _cached_player != null and is_instance_valid(_cached_player):
+		return _cached_player
 	var list = get_tree().get_nodes_in_group("player")
-	return list[0] if list.size() > 0 else null
+	_cached_player = list[0] if list.size() > 0 else null
+	return _cached_player
 
 func _has_line_of_sight(player: Node2D) -> bool:
 	var space = get_world_2d().direct_space_state
@@ -548,7 +725,17 @@ func _has_line_of_sight(player: Node2D) -> bool:
 
 func _draw() -> void:
 	if health.is_dead:
+		_draw_foot_hp_bar()
 		return
+	if not auto_respawn and _is_in_fog():
+		return
+	if _floor_shadow_dist >= 0.0:
+		var sk = clamp(1.0 - _floor_shadow_dist / 60.0, 0.18, 1.0)
+		var sy = body_size.y * 0.5 + _floor_shadow_dist
+		var sw = (14.5 if is_heavy else 10.5) * sk
+		draw_set_transform(Vector2(0.0, sy), 0.0, Vector2(1.0, 0.25))
+		draw_circle(Vector2.ZERO, sw, Color(0.0, 0.0, 0.0, 0.36 * sk))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var sc = health.visual_scale
 	var sz = Vector2(body_size.x * sc.x, body_size.y * sc.y)
 	var top_left = Vector2(-sz.x * 0.5, body_size.y * 0.5 - sz.y)
@@ -581,11 +768,11 @@ func _draw() -> void:
 		var gun_dir = _aim_dir if _windup_timer > 0.0 else Vector2(facing, 0.0)
 		draw_line(Vector2(0, top_left.y + 10.0), gun_dir * 16.0 + Vector2(0, top_left.y + 10.0), Color(0.75, 0.80, 0.88), 2.0)
 	else:
-		# 激进突击刀手：前倾猎杀体态 + 反手赤红战刃（前摇时明显拉刀蓄势！）
+		# 激进突击刀手：前倾猎杀体态 + 反手赤红战刃（前摇时红白高危闪烁，不抢金色）
 		draw_rect(Rect2(top_left.x + 1.0, top_left.y + 6.0, sz.x - 2.0, sz.y - 6.0), col.darkened(0.18))
 		draw_circle(Vector2(facing * 1.2, top_left.y + 3.5), 4.2, col)
 		var blade_end = Vector2(-facing * 14.0, top_left.y + 2.0) if _windup_timer > 0.0 else Vector2(facing * 13.0, top_left.y + 13.0)
-		draw_line(Vector2(facing * 3.0, top_left.y + 10.0), blade_end, Color(1.0, 0.85, 0.88) if _windup_timer <= 0.0 else Color(1.0, 0.95, 0.35), 2.2)
+		draw_line(Vector2(facing * 3.0, top_left.y + 10.0), blade_end, Color(1.0, 0.85, 0.88) if _windup_timer <= 0.0 else Color(1.0, 0.24, 0.34), 2.2)
 
 	# 浮空受击态：醒目青白反重力托环 + 上升气流线（一眼看清已被挑飞可追击！）
 	if _juggle_timer > 0.0 and not is_on_floor():
@@ -595,9 +782,9 @@ func _draw() -> void:
 		draw_line(Vector2(-7, foot_y + 4), Vector2(7, foot_y + 4), Color(0.75, 1.0, 1.0, 0.6 * pulse_j), 1.2)
 		draw_line(Vector2(-sz.x * 0.5 - 4, 6), Vector2(-sz.x * 0.5 - 4, -12), Color(0.4, 0.95, 1.0, 0.55), 1.2)
 		draw_line(Vector2(sz.x * 0.5 + 4, 6), Vector2(sz.x * 0.5 + 4, -12), Color(0.4, 0.95, 1.0, 0.55), 1.2)
-	# 眼睛/目镜
+	# 眼睛/目镜（警觉态用危险猩红，不再借用黄色）
 	var eye_x = 2.6 * facing
-	var eye_col = Color(1.0, 0.95, 0.35) if _alerted else Color(0.18, 0.18, 0.24)
+	var eye_col = Color(1.0, 0.22, 0.34) if _alerted else Color(0.18, 0.18, 0.24)
 	draw_rect(Rect2(Vector2(eye_x - 1.8, top_left.y + 3.0), Vector2(3.6, 2.2)), eye_col)
 
 	# 持盾防暴兵：醒目的正面厚重青蓝能量防暴盾（盾碎消失！）
@@ -606,37 +793,78 @@ func _draw() -> void:
 		draw_rect(Rect2(sx - 2.5, top_left.y + 1.0, 5.0, sz.y - 2.0), Color(0.22, 0.88, 1.0, 0.92))
 		draw_rect(Rect2(sx - 1.0, top_left.y + 3.0, 2.0, sz.y - 6.0), Color(0.85, 0.98, 1.0))
 
-	# 红线狙击手：《武士零》标志性激光瞄准线！
+	# 红线狙击手：锁定最后 0.22s 改用鲜红+纯白爆闪线（彻底杜绝与玩家金色语义串台）
 	if is_ranged and _windup_timer > 0.0:
 		var local_end = _sniper_lock_point - global_position
 		if _sniper_locked:
-			# 最后 0.22s 白金爆闪预警线！
-			draw_line(Vector2.ZERO, local_end, Color(1.0, 0.96, 0.55, 0.95), 2.8)
-			draw_line(Vector2.ZERO, local_end, Color(1.0, 1.0, 1.0, 1.0), 1.2)
+			draw_line(Vector2.ZERO, local_end, Color(1.0, 0.16, 0.26, 0.95), 3.2)
+			draw_line(Vector2.ZERO, local_end, Color(1.0, 1.0, 1.0, 1.0), 1.4)
 		else:
 			draw_line(Vector2.ZERO, local_end, Color(1.0, 0.15, 0.22, 0.65), 1.2)
 	elif _windup_timer > 0.0:
-		# 近战前摇醒目红金闪光警告
+		# 近战前摇统一收束到红/白爆闪警告
 		var prog = 1.0 - (_windup_timer / max(_windup_duration, 0.05))
-		var warn_col = Color(1.0, 0.95, 0.3, 0.98) if prog > 0.55 else Color(1.0, 0.2, 0.25, 0.88)
-		draw_circle(Vector2(0, top_left.y - 8.0), 3.0 + prog * 3.5, warn_col)
+		var warn_col = Color(1.0, 0.94, 0.96, 0.98) if prog > 0.60 else Color(1.0, 0.18, 0.28, 0.90)
+		draw_circle(Vector2(0, top_left.y - 8.0), 3.0 + prog * 3.2, warn_col)
 		draw_line(Vector2.ZERO, _aim_dir * (12.0 + prog * 14.0), warn_col, 2.2)
 
-	# 眩晕金星标记
+	# 眩晕银白环星标记
 	if _stun_timer > 0.0:
 		var t = Time.get_ticks_msec() * 0.008
 		for i in range(3):
 			var a = t + i * (TAU / 3.0)
-			draw_circle(Vector2(cos(a) * 10.0, top_left.y - 7.0 + sin(a) * 2.5), 2.0, Color(1.0, 0.92, 0.25))
+			draw_circle(Vector2(cos(a) * 10.0, top_left.y - 7.0 + sin(a) * 2.5), 2.0, Color(0.90, 0.96, 1.0))
 
-	# 霸体金白厚描边 + 顶部菱形强韧徽标（一眼提示：不可轻击打断，请弹反/蓄力破韧/瞬身躲！）
+	# 霸体危险红白描边 + 顶部强韧菱标（收束到红/白，金色专留给玩家正向爆发）
 	if has_hyper_armor():
 		var hpulse = 0.65 + 0.35 * sin(Time.get_ticks_msec() * 0.025)
-		draw_rect(Rect2(top_left - Vector2(2.0, 2.0), sz + Vector2(4.0, 4.0)), Color(1.0, 0.92, 0.38, 0.92 * hpulse), false, 2.0)
+		draw_rect(Rect2(top_left - Vector2(2.0, 2.0), sz + Vector2(4.0, 4.0)), Color(1.0, 0.20, 0.32, 0.95 * hpulse), false, 2.2)
 		var apex = Vector2(0.0, top_left.y - 14.0)
-		draw_colored_polygon(PackedVector2Array([
+		var ha_pts = PackedVector2Array([
 			apex + Vector2(0, -4.5),
 			apex + Vector2(4.0, 0),
 			apex + Vector2(0, 4.5),
 			apex + Vector2(-4.0, 0)
-		]), Color(1.0, 0.96, 0.55, 0.95))
+		])
+		draw_colored_polygon(ha_pts, Color(1.0, 0.94, 0.96, 0.96))
+		var ha_cl = ha_pts.duplicate()
+		ha_cl.append(ha_pts[0])
+		draw_polyline(ha_cl, Color(1.0, 0.18, 0.30, 0.95), 1.4, true)
+
+	_draw_foot_hp_bar()
+
+func _draw_foot_hp_bar() -> void:
+	if not _hp_bar_shown or _is_in_fog():
+		return
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var bw: float = 22.0 if is_heavy else 18.0
+	var bh: float = 3.0
+	var bx: float = -bw * 0.5
+	# 紧贴脚底正下方 2~3px（外层 1px 纯黑实线边框顶边位于脚底 +2px，内条位于 +3px）
+	var by: float = body_size.y * 0.5 + 3.0
+
+	if health.is_dead:
+		if _death_flash_timer <= 0.0 and _death_fade_timer <= 0.0:
+			return
+		var alpha: float = 1.0
+		var seg_w: float = bw * _death_flash_ratio
+		if _death_flash_timer <= 0.0:
+			alpha = clampf(_death_fade_timer / DEATH_FADE_DURATION, 0.0, 1.0)
+			seg_w *= (0.35 + 0.65 * alpha)
+		draw_rect(Rect2(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0), Color(0.0, 0.0, 0.0, alpha))
+		draw_rect(Rect2(bx, by, bw, bh), Color(0.16, 0.18, 0.22, alpha))
+		if seg_w > 0.2:
+			draw_rect(Rect2(bx, by, seg_w, bh), Color(1.0, 1.0, 1.0, alpha))
+		return
+
+	var max_f: float = float(maxi(1, health.max_hp))
+	var hp_ratio: float = clampf(float(maxi(0, health.hp)) / max_f, 0.0, 1.0)
+	var trail_ratio: float = clampf(trail_hp / max_f, hp_ratio, 1.0)
+
+	# 1px 纯黑实线外框 + 暗灰底槽 + 纯白受击延迟条 + 高饱和鲜红当前血量（无圆角花边）
+	draw_rect(Rect2(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0), Color(0.0, 0.0, 0.0, 1.0))
+	draw_rect(Rect2(bx, by, bw, bh), Color(0.16, 0.18, 0.22, 1.0))
+	if trail_ratio > hp_ratio:
+		draw_rect(Rect2(bx, by, bw * trail_ratio, bh), Color(1.0, 1.0, 1.0, 1.0))
+	if hp_ratio > 0.0:
+		draw_rect(Rect2(bx, by, bw * hp_ratio, bh), Color(0.98, 0.10, 0.20, 1.0))
