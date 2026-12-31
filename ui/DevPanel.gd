@@ -110,6 +110,7 @@ func _build_ui() -> void:
 	for p in COMBAT_PARAMS:
 		_add_slider(_combat_box, _combat, p)
 	_add_toggle(_combat_box, _combat, "allow_air_combo_charge", "空挥轻击可存重斩")
+	_add_toggle(_combat_box, _combat, "show_hitboxes", "显示武器真实判定框")
 	_add_toggle(_combat_box, JuiceManager, "show_damage_numbers", "显示伤害跳字")
 	_add_toggle(_combat_box, JuiceManager, "sfx_enabled", "开启分层音效")
 

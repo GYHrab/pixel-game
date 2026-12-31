@@ -1,0 +1,712 @@
+{
+  "cell_w": 136,
+  "cell_h": 84,
+  "pivot_x": 58,
+  "ground_y": 72,
+  "anims": {
+    "idle_katana": {
+      "file": "idle_katana.png",
+      "frames": 12,
+      "fps": 10.0,
+      "loop": true,
+      "durations": [
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0,
+        100.0
+      ],
+      "active_frame": -1
+    },
+    "idle_check": {
+      "file": "idle_check.png",
+      "frames": 6,
+      "fps": 8.0,
+      "loop": false,
+      "durations": [
+        125.0,
+        125.0,
+        125.0,
+        125.0,
+        125.0,
+        125.0
+      ],
+      "active_frame": -1
+    },
+    "run_katana": {
+      "file": "run_katana.png",
+      "frames": 8,
+      "fps": 15.0,
+      "loop": true,
+      "durations": [
+        66.67,
+        66.67,
+        66.67,
+        66.67,
+        66.67,
+        66.67,
+        66.67,
+        66.67
+      ],
+      "active_frame": -1
+    },
+    "idle_hammer": {
+      "file": "idle_hammer.png",
+      "frames": 6,
+      "fps": 8.0,
+      "loop": true,
+      "durations": [
+        125.0,
+        125.0,
+        125.0,
+        125.0,
+        125.0,
+        125.0
+      ],
+      "active_frame": -1
+    },
+    "run_hammer": {
+      "file": "run_hammer.png",
+      "frames": 6,
+      "fps": 13.0,
+      "loop": true,
+      "durations": [
+        76.92,
+        76.92,
+        76.92,
+        76.92,
+        76.92,
+        76.92
+      ],
+      "active_frame": -1
+    },
+    "idle_spear": {
+      "file": "idle_spear.png",
+      "frames": 6,
+      "fps": 8.0,
+      "loop": true,
+      "durations": [
+        125.0,
+        125.0,
+        125.0,
+        125.0,
+        125.0,
+        125.0
+      ],
+      "active_frame": -1
+    },
+    "run_spear": {
+      "file": "run_spear.png",
+      "frames": 6,
+      "fps": 15.0,
+      "loop": true,
+      "durations": [
+        66.67,
+        66.67,
+        66.67,
+        66.67,
+        66.67,
+        66.67
+      ],
+      "active_frame": -1
+    },
+    "jump_katana": {
+      "file": "jump_katana.png",
+      "frames": 6,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        30.0,
+        30.0,
+        40.0,
+        55.0,
+        55.0,
+        45.0
+      ],
+      "active_frame": -1
+    },
+    "fall_katana": {
+      "file": "fall_katana.png",
+      "frames": 4,
+      "fps": 1.0,
+      "loop": true,
+      "durations": [
+        110.0,
+        120.0,
+        120.0,
+        130.0
+      ],
+      "active_frame": -1
+    },
+    "land_katana": {
+      "file": "land_katana.png",
+      "frames": 2,
+      "fps": 18.0,
+      "loop": false,
+      "durations": [
+        55.56,
+        55.56
+      ],
+      "active_frame": -1
+    },
+    "crouch_katana": {
+      "file": "crouch_katana.png",
+      "frames": 2,
+      "fps": 8.0,
+      "loop": true,
+      "durations": [
+        125.0,
+        125.0
+      ],
+      "active_frame": -1
+    },
+    "dash_katana": {
+      "file": "dash_katana.png",
+      "frames": 2,
+      "fps": 18.0,
+      "loop": true,
+      "durations": [
+        55.56,
+        55.56
+      ],
+      "active_frame": -1
+    },
+    "parry_katana": {
+      "file": "parry_katana.png",
+      "frames": 2,
+      "fps": 16.0,
+      "loop": false,
+      "durations": [
+        62.5,
+        62.5
+      ],
+      "active_frame": -1
+    },
+    "jump_hammer": {
+      "file": "jump_hammer.png",
+      "frames": 6,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        30.0,
+        30.0,
+        40.0,
+        55.0,
+        55.0,
+        45.0
+      ],
+      "active_frame": -1
+    },
+    "fall_hammer": {
+      "file": "fall_hammer.png",
+      "frames": 4,
+      "fps": 1.0,
+      "loop": true,
+      "durations": [
+        110.0,
+        120.0,
+        120.0,
+        130.0
+      ],
+      "active_frame": -1
+    },
+    "land_hammer": {
+      "file": "land_hammer.png",
+      "frames": 2,
+      "fps": 18.0,
+      "loop": false,
+      "durations": [
+        55.56,
+        55.56
+      ],
+      "active_frame": -1
+    },
+    "crouch_hammer": {
+      "file": "crouch_hammer.png",
+      "frames": 2,
+      "fps": 8.0,
+      "loop": true,
+      "durations": [
+        125.0,
+        125.0
+      ],
+      "active_frame": -1
+    },
+    "dash_hammer": {
+      "file": "dash_hammer.png",
+      "frames": 2,
+      "fps": 18.0,
+      "loop": true,
+      "durations": [
+        55.56,
+        55.56
+      ],
+      "active_frame": -1
+    },
+    "parry_hammer": {
+      "file": "parry_hammer.png",
+      "frames": 2,
+      "fps": 16.0,
+      "loop": false,
+      "durations": [
+        62.5,
+        62.5
+      ],
+      "active_frame": -1
+    },
+    "jump_spear": {
+      "file": "jump_spear.png",
+      "frames": 6,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        30.0,
+        30.0,
+        40.0,
+        55.0,
+        55.0,
+        45.0
+      ],
+      "active_frame": -1
+    },
+    "fall_spear": {
+      "file": "fall_spear.png",
+      "frames": 4,
+      "fps": 1.0,
+      "loop": true,
+      "durations": [
+        110.0,
+        120.0,
+        120.0,
+        130.0
+      ],
+      "active_frame": -1
+    },
+    "land_spear": {
+      "file": "land_spear.png",
+      "frames": 2,
+      "fps": 18.0,
+      "loop": false,
+      "durations": [
+        55.56,
+        55.56
+      ],
+      "active_frame": -1
+    },
+    "crouch_spear": {
+      "file": "crouch_spear.png",
+      "frames": 2,
+      "fps": 8.0,
+      "loop": true,
+      "durations": [
+        125.0,
+        125.0
+      ],
+      "active_frame": -1
+    },
+    "dash_spear": {
+      "file": "dash_spear.png",
+      "frames": 2,
+      "fps": 18.0,
+      "loop": true,
+      "durations": [
+        55.56,
+        55.56
+      ],
+      "active_frame": -1
+    },
+    "parry_spear": {
+      "file": "parry_spear.png",
+      "frames": 2,
+      "fps": 16.0,
+      "loop": false,
+      "durations": [
+        62.5,
+        62.5
+      ],
+      "active_frame": -1
+    },
+    "double_jump": {
+      "file": "double_jump.png",
+      "frames": 4,
+      "fps": 18.0,
+      "loop": false,
+      "durations": [
+        55.56,
+        55.56,
+        55.56,
+        55.56
+      ],
+      "active_frame": -1
+    },
+    "wall_slide": {
+      "file": "wall_slide.png",
+      "frames": 2,
+      "fps": 8.0,
+      "loop": true,
+      "durations": [
+        125.0,
+        125.0
+      ],
+      "active_frame": -1
+    },
+    "rope_swing": {
+      "file": "rope_swing.png",
+      "frames": 2,
+      "fps": 8.0,
+      "loop": true,
+      "durations": [
+        125.0,
+        125.0
+      ],
+      "active_frame": -1
+    },
+    "hurt": {
+      "file": "hurt.png",
+      "frames": 2,
+      "fps": 12.0,
+      "loop": false,
+      "durations": [
+        83.33,
+        83.33
+      ],
+      "active_frame": -1
+    },
+    "katana_slash_1": {
+      "file": "katana_slash_1.png",
+      "frames": 8,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        25.0,
+        25.0,
+        15.0,
+        15.0,
+        45.0,
+        50.0,
+        55.0,
+        65.0
+      ],
+      "active_frame": 2
+    },
+    "katana_slash_2": {
+      "file": "katana_slash_2.png",
+      "frames": 8,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        25.0,
+        25.0,
+        15.0,
+        15.0,
+        45.0,
+        50.0,
+        55.0,
+        65.0
+      ],
+      "active_frame": 2
+    },
+    "katana_slash_3": {
+      "file": "katana_slash_3.png",
+      "frames": 8,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        25.0,
+        25.0,
+        15.0,
+        15.0,
+        45.0,
+        50.0,
+        55.0,
+        65.0
+      ],
+      "active_frame": 2
+    },
+    "katana_up_slash": {
+      "file": "katana_up_slash.png",
+      "frames": 3,
+      "fps": 22.0,
+      "loop": false,
+      "durations": [
+        45.45,
+        45.45,
+        45.45
+      ],
+      "active_frame": -1
+    },
+    "katana_down_pogo": {
+      "file": "katana_down_pogo.png",
+      "frames": 3,
+      "fps": 22.0,
+      "loop": false,
+      "durations": [
+        45.45,
+        45.45,
+        45.45
+      ],
+      "active_frame": -1
+    },
+    "katana_charge_hold": {
+      "file": "katana_charge_hold.png",
+      "frames": 2,
+      "fps": 10.0,
+      "loop": true,
+      "durations": [
+        100.0,
+        100.0
+      ],
+      "active_frame": -1
+    },
+    "katana_charge_release": {
+      "file": "katana_charge_release.png",
+      "frames": 3,
+      "fps": 20.0,
+      "loop": false,
+      "durations": [
+        50.0,
+        50.0,
+        50.0
+      ],
+      "active_frame": -1
+    },
+    "katana_sheathe": {
+      "file": "katana_sheathe.png",
+      "frames": 2,
+      "fps": 8.0,
+      "loop": false,
+      "durations": [
+        125.0,
+        125.0
+      ],
+      "active_frame": -1
+    },
+    "hammer_slash_1": {
+      "file": "hammer_slash_1.png",
+      "frames": 9,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        45.0,
+        45.0,
+        45.0,
+        20.0,
+        20.0,
+        70.0,
+        80.0,
+        85.0,
+        90.0
+      ],
+      "active_frame": 3
+    },
+    "hammer_slash_2": {
+      "file": "hammer_slash_2.png",
+      "frames": 10,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        47.0,
+        48.0,
+        35.0,
+        35.0,
+        35.0,
+        35.0,
+        35.0,
+        75.0,
+        75.0,
+        75.0
+      ],
+      "active_frame": 2
+    },
+    "hammer_slash_3": {
+      "file": "hammer_slash_3.png",
+      "frames": 10,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        41.0,
+        41.0,
+        41.0,
+        42.0,
+        22.0,
+        23.0,
+        85.0,
+        90.0,
+        95.0,
+        100.0
+      ],
+      "active_frame": 4
+    },
+    "hammer_up_slash": {
+      "file": "hammer_up_slash.png",
+      "frames": 3,
+      "fps": 16.0,
+      "loop": false,
+      "durations": [
+        62.5,
+        62.5,
+        62.5
+      ],
+      "active_frame": -1
+    },
+    "hammer_down_pogo": {
+      "file": "hammer_down_pogo.png",
+      "frames": 3,
+      "fps": 16.0,
+      "loop": false,
+      "durations": [
+        62.5,
+        62.5,
+        62.5
+      ],
+      "active_frame": -1
+    },
+    "hammer_charge_hold": {
+      "file": "hammer_charge_hold.png",
+      "frames": 2,
+      "fps": 10.0,
+      "loop": true,
+      "durations": [
+        100.0,
+        100.0
+      ],
+      "active_frame": -1
+    },
+    "hammer_meteor": {
+      "file": "hammer_meteor.png",
+      "frames": 2,
+      "fps": 12.0,
+      "loop": true,
+      "durations": [
+        83.33,
+        83.33
+      ],
+      "active_frame": -1
+    },
+    "hammer_quake_slam": {
+      "file": "hammer_quake_slam.png",
+      "frames": 2,
+      "fps": 12.0,
+      "loop": false,
+      "durations": [
+        83.33,
+        83.33
+      ],
+      "active_frame": -1
+    },
+    "spear_slash_1": {
+      "file": "spear_slash_1.png",
+      "frames": 8,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        37.0,
+        38.0,
+        15.0,
+        15.0,
+        50.0,
+        55.0,
+        60.0,
+        70.0
+      ],
+      "active_frame": 2
+    },
+    "spear_slash_2": {
+      "file": "spear_slash_2.png",
+      "frames": 8,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        47.0,
+        48.0,
+        15.0,
+        15.0,
+        50.0,
+        55.0,
+        60.0,
+        70.0
+      ],
+      "active_frame": 2
+    },
+    "spear_slash_3": {
+      "file": "spear_slash_3.png",
+      "frames": 9,
+      "fps": 1.0,
+      "loop": false,
+      "durations": [
+        47.0,
+        48.0,
+        15.0,
+        15.0,
+        50.0,
+        55.0,
+        60.0,
+        65.0,
+        70.0
+      ],
+      "active_frame": 2
+    },
+    "spear_up_slash": {
+      "file": "spear_up_slash.png",
+      "frames": 2,
+      "fps": 18.0,
+      "loop": false,
+      "durations": [
+        55.56,
+        55.56
+      ],
+      "active_frame": -1
+    },
+    "spear_down_pogo": {
+      "file": "spear_down_pogo.png",
+      "frames": 2,
+      "fps": 18.0,
+      "loop": false,
+      "durations": [
+        55.56,
+        55.56
+      ],
+      "active_frame": -1
+    },
+    "spear_charge_hold": {
+      "file": "spear_charge_hold.png",
+      "frames": 2,
+      "fps": 10.0,
+      "loop": true,
+      "durations": [
+        100.0,
+        100.0
+      ],
+      "active_frame": -1
+    },
+    "spear_flurry": {
+      "file": "spear_flurry.png",
+      "frames": 2,
+      "fps": 24.0,
+      "loop": true,
+      "durations": [
+        41.67,
+        41.67
+      ],
+      "active_frame": -1
+    },
+    "spear_sky_cast": {
+      "file": "spear_sky_cast.png",
+      "frames": 2,
+      "fps": 10.0,
+      "loop": true,
+      "durations": [
+        100.0,
+        100.0
+      ],
+      "active_frame": -1
+    }
+  }
+}

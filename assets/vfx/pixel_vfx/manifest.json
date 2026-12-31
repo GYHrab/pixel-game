@@ -1,0 +1,399 @@
+{
+  "version": 1,
+  "texture_filter": "nearest",
+  "effects": {
+    "katana_slash_1": {
+      "group": "main",
+      "file": "vfx_katana_slash_1.png",
+      "frames": 8,
+      "cell_w": 96,
+      "cell_h": 64,
+      "durations": [
+        25,
+        25,
+        15,
+        15,
+        45,
+        50,
+        55,
+        65
+      ],
+      "active_frame": 2,
+      "loop": false,
+      "pivot": [
+        48,
+        32
+      ]
+    },
+    "katana_slash_2": {
+      "group": "main",
+      "file": "vfx_katana_slash_2.png",
+      "frames": 8,
+      "cell_w": 96,
+      "cell_h": 64,
+      "durations": [
+        25,
+        25,
+        15,
+        15,
+        45,
+        50,
+        55,
+        65
+      ],
+      "active_frame": 2,
+      "loop": false,
+      "pivot": [
+        48,
+        32
+      ]
+    },
+    "katana_heavy": {
+      "group": "main",
+      "file": "vfx_katana_heavy.png",
+      "frames": 10,
+      "cell_w": 128,
+      "cell_h": 80,
+      "durations": [
+        30,
+        30,
+        20,
+        20,
+        35,
+        45,
+        55,
+        60,
+        70,
+        75
+      ],
+      "active_frame": 2,
+      "loop": false,
+      "pivot": [
+        64,
+        40
+      ]
+    },
+    "katana_blink_rift": {
+      "group": "main",
+      "file": "vfx_katana_blink_rift.png",
+      "frames": 10,
+      "cell_w": 192,
+      "cell_h": 64,
+      "durations": [
+        25,
+        25,
+        20,
+        20,
+        35,
+        45,
+        50,
+        55,
+        60,
+        70
+      ],
+      "active_frame": 2,
+      "loop": false,
+      "pivot": [
+        96,
+        32
+      ]
+    },
+    "hammer_cleave": {
+      "group": "main",
+      "file": "vfx_hammer_cleave.png",
+      "frames": 8,
+      "cell_w": 128,
+      "cell_h": 80,
+      "durations": [
+        45,
+        45,
+        45,
+        40,
+        40,
+        70,
+        80,
+        90
+      ],
+      "active_frame": 3,
+      "loop": false,
+      "pivot": [
+        64,
+        40
+      ]
+    },
+    "hammer_whirlwind": {
+      "group": "main",
+      "file": "vfx_hammer_whirlwind.png",
+      "frames": 10,
+      "cell_w": 160,
+      "cell_h": 80,
+      "durations": [
+        47,
+        48,
+        35,
+        35,
+        35,
+        35,
+        35,
+        75,
+        75,
+        75
+      ],
+      "active_frame": 2,
+      "loop": false,
+      "pivot": [
+        80,
+        40
+      ]
+    },
+    "hammer_slam": {
+      "group": "main",
+      "file": "vfx_hammer_slam.png",
+      "frames": 10,
+      "cell_w": 144,
+      "cell_h": 96,
+      "durations": [
+        30,
+        30,
+        15,
+        15,
+        35,
+        45,
+        60,
+        70,
+        80,
+        85
+      ],
+      "active_frame": 2,
+      "loop": false,
+      "pivot": [
+        72,
+        48
+      ]
+    },
+    "hammer_quake": {
+      "group": "main",
+      "file": "vfx_hammer_quake.png",
+      "frames": 12,
+      "cell_w": 224,
+      "cell_h": 112,
+      "durations": [
+        30,
+        30,
+        15,
+        15,
+        30,
+        35,
+        40,
+        50,
+        60,
+        70,
+        80,
+        90
+      ],
+      "active_frame": 2,
+      "loop": false,
+      "pivot": [
+        112,
+        56
+      ]
+    },
+    "spear_thrust": {
+      "group": "main",
+      "file": "vfx_spear_thrust.png",
+      "frames": 8,
+      "cell_w": 144,
+      "cell_h": 48,
+      "durations": [
+        40,
+        35,
+        15,
+        15,
+        50,
+        55,
+        60,
+        70
+      ],
+      "active_frame": 2,
+      "loop": false,
+      "pivot": [
+        72,
+        24
+      ]
+    },
+    "spear_mach_ring": {
+      "group": "main",
+      "file": "vfx_spear_mach_ring.png",
+      "frames": 8,
+      "cell_w": 64,
+      "cell_h": 80,
+      "durations": [
+        15,
+        15,
+        15,
+        20,
+        25,
+        30,
+        35,
+        40
+      ],
+      "active_frame": 0,
+      "loop": false,
+      "pivot": [
+        32,
+        40
+      ]
+    },
+    "spear_flurry": {
+      "group": "main",
+      "file": "vfx_spear_flurry.png",
+      "frames": 10,
+      "cell_w": 192,
+      "cell_h": 80,
+      "durations": [
+        30,
+        30,
+        15,
+        15,
+        20,
+        20,
+        25,
+        30,
+        35,
+        40
+      ],
+      "active_frame": 2,
+      "loop": false,
+      "pivot": [
+        96,
+        40
+      ]
+    },
+    "bone_nova": {
+      "group": "main",
+      "file": "vfx_bone_nova.png",
+      "frames": 10,
+      "cell_w": 192,
+      "cell_h": 128,
+      "durations": [
+        25,
+        25,
+        20,
+        20,
+        40,
+        45,
+        50,
+        55,
+        60,
+        65
+      ],
+      "active_frame": 2,
+      "loop": false,
+      "pivot": [
+        96,
+        64
+      ]
+    },
+    "railgun_beam": {
+      "group": "main",
+      "file": "vfx_railgun_beam.png",
+      "frames": 10,
+      "cell_w": 256,
+      "cell_h": 64,
+      "durations": [
+        25,
+        25,
+        15,
+        15,
+        30,
+        30,
+        35,
+        40,
+        45,
+        50
+      ],
+      "active_frame": 2,
+      "loop": false,
+      "pivot": [
+        128,
+        32
+      ]
+    },
+    "hit_flesh_blood": {
+      "group": "main",
+      "file": "vfx_hit_flesh_blood.png",
+      "frames": 6,
+      "cell_w": 64,
+      "cell_h": 64,
+      "durations": [
+        16,
+        30,
+        40,
+        50,
+        60,
+        70
+      ],
+      "active_frame": 1,
+      "loop": false,
+      "pivot": [
+        32,
+        32
+      ]
+    },
+    "star_glint": {
+      "group": "support",
+      "file": "vfx_star_glint.png",
+      "frames": 8,
+      "cell_w": 48,
+      "cell_h": 48,
+      "durations": [
+        20,
+        25,
+        30,
+        35,
+        45,
+        55,
+        65,
+        80
+      ],
+      "active_frame": 0,
+      "loop": false,
+      "pivot": [
+        24,
+        24
+      ]
+    },
+    "energy_spear": {
+      "group": "support",
+      "file": "vfx_energy_spear.png",
+      "frames": 1,
+      "cell_w": 64,
+      "cell_h": 16,
+      "durations": [
+        1000
+      ],
+      "active_frame": 0,
+      "loop": false,
+      "pivot": [
+        32,
+        8
+      ]
+    },
+    "titan_hammer": {
+      "group": "support",
+      "file": "vfx_titan_hammer.png",
+      "frames": 1,
+      "cell_w": 96,
+      "cell_h": 96,
+      "durations": [
+        1000
+      ],
+      "active_frame": 0,
+      "loop": false,
+      "pivot": [
+        48,
+        48
+      ]
+    }
+  }
+}

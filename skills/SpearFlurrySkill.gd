@@ -5,6 +5,8 @@ class_name SpearFlurrySkill
 # 朝 8 方向高速刺出 4 道交错 175px 音爆穿透枪芒（穿排 + 100% 破盾 + 远端枪尖暴击），收招微后撤稳距！
 
 const VfxNodeScript = preload("res://vfx/VfxNode.gd")
+const SpectacleScript = preload("res://vfx/SkillSpectacleVfx.gd")
+const PixelVfxScript = preload("res://vfx/PixelVfxSprite.gd")
 
 @export var pierce_range: float = 175.0
 @export var pierce_width: float = 30.0
@@ -32,18 +34,21 @@ func _execute(ctx: Dictionary) -> bool:
 
 	if body.has_method("grant_invuln"):
 		body.grant_invuln(0.22)
+	if "movement" in body and body.movement and absf(aim.x) > 0.05:
+		body.movement.facing = signf(aim.x)
+	if body.has_method("play_hero_anim"):
+		body.play_hero_anim("spear_flurry", 0.28, true)
+	JuiceManager.spawn_afterimage(world, origin - aim * 6.0, Vector2(16, 22), Color(0.28, 1.0, 0.80), 0.24)
 
-	# 4 道高频交错音爆穿刺枪影 + 尖端金闪
-	var offsets = [-9.0, 5.0, -4.0, 0.0]
-	for i in range(offsets.size()):
-		var off_v = perp * offsets[i]
-		var len_r = pierce_range * (0.85 if i < 3 else 1.05)
-		var col = Color(1.0, 0.94, 0.42) if i == 3 else Color(0.28, 1.0, 0.80)
-		var b = VfxNodeScript.new()
-		b.setup_blink_line(origin + off_v + aim * 6.0, origin + off_v + aim * len_r, col, 0.22 + float(i) * 0.03)
-		world.add_child(b)
-	JuiceManager.spawn_shockwave(world, origin + aim * (pierce_range * 0.55), 30.0, 3.5, Color(0.28, 1.0, 0.80), 0.18)
-	JuiceManager.spawn_shockwave(world, origin + aim * pierce_range, 46.0, 5.0, Color(1.0, 0.94, 0.42), 0.24)
+	# 真实像素逐帧 9 道错落幻影枪阵 + 音爆气流（spear_flurry 192x80）
+	var flurry_sc: float = pierce_range / 176.0
+	var flurry_center: Vector2 = origin + aim * (88.0 * flurry_sc)
+	PixelVfxScript.play(world, "spear_flurry", flurry_center, aim.angle(), false, Vector2(flurry_sc, 1.0), Color.WHITE, 1.0, 0.8, 0.0, 8)
+	JuiceManager.spawn_mach_cone(world, origin + aim * (pierce_range * 0.28), aim, 24.0, Color(0.28, 1.0, 0.80), 0.18)
+	JuiceManager.spawn_mach_cone(world, origin + aim * (pierce_range * 0.60), aim, 30.0, Color(0.28, 1.0, 0.80), 0.20)
+	JuiceManager.spawn_mach_cone(world, origin + aim * (pierce_range * 0.90), aim, 36.0, Color(1.0, 0.94, 0.42), 0.22)
+	JuiceManager.kick_camera(aim, 5.8)
+	JuiceManager.punch_zoom(0.045)
 	JuiceManager.spawn_burst(world, origin + aim * pierce_range, aim, Color(1.0, 0.94, 0.42), 18, 0.28, 1.35)
 
 	# 劈门 + 引爆路径油桶
@@ -89,6 +94,8 @@ func _execute(ctx: Dictionary) -> bool:
 					body.notify_enemy_killed()
 			elif enemy.has_method("apply_parry_stun"):
 				enemy.apply_parry_stun(0.95, aim)
+			JuiceManager.spawn_hit_cross(world, enemy.global_position, aim.angle(), 30.0, Color(1.0, 0.94, 0.42), 0.18)
+			JuiceManager.spawn_flesh_hit(world, enemy.global_position, aim, 3 if killed else 2, killed)
 			JuiceManager.spawn_burst(world, enemy.global_position, aim, Color(1.0, 0.94, 0.42), 12, 0.24, 1.25)
 
 	# 收招优雅后撤，刚好拉开最佳枪尖暴击距离

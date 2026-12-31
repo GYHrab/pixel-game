@@ -1,36 +1,32 @@
 shader_type canvas_item;
 
 uniform float time_sec = 0.0;
-uniform float brain_pulse = 0.0;
-uniform vec2 brain_uv = vec2(0.872, 0.505);
-uniform vec2 core_uv = vec2(0.885, 0.875);
+uniform float flesh_pulse = 0.0;
 
 void fragment() {
 	vec2 uv = UV;
 
-	// 1. Floating bio-brain organic heartbeat expansion/contraction (right portal)
-	vec2 d_brain = uv - brain_uv;
-	vec2 d_brain_aspect = vec2(d_brain.x * 1.777, d_brain.y);
-	float r_brain = length(d_brain_aspect);
-	if (r_brain < 0.16) {
-		float w = smoothstep(0.16, 0.02, r_brain);
-		// Radial breathing + tiny organic ripple
-		float wave = sin(r_brain * 48.0 - time_sec * 4.5) * 0.0018;
-		uv -= d_brain * (brain_pulse * 0.055 * w + wave * w);
+	// 1. Subtle organic pulse on left biomechanical spine's crimson flesh roots
+	float flesh_zone = smoothstep(0.46, 0.16, uv.x) * smoothstep(0.28, 0.56, uv.y);
+	if (flesh_zone > 0.01) {
+		float ripple = sin(uv.y * 34.0 - time_sec * 2.2) * 0.0012 * flesh_zone;
+		uv.x += ripple * (0.4 + 0.6 * flesh_pulse);
 	}
 
-	// 2. Subtle atmospheric mist shimmer along the walkway horizon
-	float mist_band = smoothstep(0.58, 0.72, uv.y) * smoothstep(0.86, 0.74, uv.y);
-	uv.x += sin(uv.y * 55.0 + time_sec * 1.8) * 0.0009 * mist_band;
+	// 2. Subtle horizon heat-shimmer around the synthwave sun on the right
+	vec2 d_sun = vec2((uv.x - 0.905) * 1.777, uv.y - 0.505);
+	float sun_zone = smoothstep(0.18, 0.03, length(d_sun));
+	if (sun_zone > 0.01) {
+		uv.x += sin(uv.y * 90.0 + time_sec * 2.6) * 0.0008 * sun_zone;
+	}
 
 	vec4 col = texture(TEXTURE, uv);
 
-	// 3. Subtle bio-core & brain warm pulse tint
-	float core_w = smoothstep(0.09, 0.01, length(vec2((uv.x - core_uv.x) * 1.777, uv.y - core_uv.y)));
-	col.rgb += vec3(0.22, 0.02, 0.03) * brain_pulse * (core_w + smoothstep(0.13, 0.02, r_brain) * 0.55);
+	// 3. Gentle crimson heartbeat warmth on the flesh roots
+	col.rgb += vec3(0.14, 0.01, 0.025) * flesh_pulse * flesh_zone * smoothstep(0.35, 0.65, col.r - col.g);
 
-	// 4. Ultra-subtle cyber scanline for crisp pixel-art cohesion
-	float scan = 0.97 + 0.03 * sin(UV.y * 360.0 * 3.14159);
+	// 4. Ultra-subtle crisp scanline
+	float scan = 0.975 + 0.025 * sin(UV.y * 360.0 * 3.14159);
 	col.rgb *= scan;
 
 	COLOR = col;

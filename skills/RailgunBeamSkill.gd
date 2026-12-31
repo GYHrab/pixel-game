@@ -5,6 +5,8 @@ class_name RailgunBeamSkill
 # 8 方向瞬发 360px 超高压电磁光束，穿透沿途一排敌人（4 伤 + 必破盾 + 眩晕 0.9s + 引爆红罐/破门）！
 
 const VfxNodeScript = preload("res://vfx/VfxNode.gd")
+const SpectacleScript = preload("res://vfx/SkillSpectacleVfx.gd")
+const PixelVfxScript = preload("res://vfx/PixelVfxSprite.gd")
 
 @export var beam_length: float = 360.0
 @export var beam_width: float = 26.0
@@ -46,18 +48,23 @@ func _execute(ctx: Dictionary) -> bool:
 				barrel.detonate()
 
 	var world = body.get_parent()
-	# 双层电磁炮光束特效 + 枪口/落点电弧冲击波
-	var outer = VfxNodeScript.new()
-	outer.setup_blink_line(start_pos + aim * 8.0, end_pos, Color(0.20, 0.94, 1.0), 0.30)
-	world.add_child(outer)
+	if "movement" in body and body.movement and absf(aim.x) > 0.05:
+		body.movement.facing = signf(aim.x)
+	if body.has_method("play_hero_anim"):
+		body.play_hero_anim("spear_slash_3", 0.26, true)
+	JuiceManager.spawn_afterimage(world, start_pos, Vector2(16, 22), Color(0.20, 0.94, 1.0), 0.24)
 
-	var core = VfxNodeScript.new()
-	core.setup_blink_line(start_pos + aim * 8.0, end_pos, Color(0.95, 1.0, 1.0), 0.18)
-	world.add_child(core)
-
-	JuiceManager.spawn_shockwave(world, start_pos + aim * 12.0, 34.0, 4.0, Color(0.28, 0.96, 1.0), 0.18)
-	JuiceManager.spawn_shockwave(world, end_pos, 42.0, 4.5, Color(0.28, 0.96, 1.0), 0.22)
-	JuiceManager.spawn_burst(world, end_pos, -aim, Color(0.45, 0.98, 1.0), 14, 0.24, 1.25)
+	# 真实像素逐帧贯穿等离子电磁主炮 + 双螺旋闪电链 + 灼烧爆点（railgun_beam 256x64，有效区 x=4..252）
+	var beam_len: float = maxf(start_pos.distance_to(end_pos), 24.0)
+	var beam_sc: float = beam_len / 248.0
+	var beam_center: Vector2 = start_pos + aim * (124.0 * beam_sc)
+	PixelVfxScript.play(world, "railgun_beam", beam_center, aim.angle(), false, Vector2(beam_sc, 1.0), Color.WHITE, 1.0, 0.82, 0.0, 8)
+	for r_i in range(3):
+		var p_cone := start_pos.lerp(end_pos, 0.18 + float(r_i) * 0.30)
+		JuiceManager.spawn_mach_cone(world, p_cone, aim, 24.0 + float(r_i) * 5.0, Color(0.28, 0.96, 1.0), 0.22 + float(r_i) * 0.03)
+	JuiceManager.kick_camera(-aim, 7.5)
+	JuiceManager.punch_zoom(0.06)
+	JuiceManager.spawn_burst(world, end_pos, -aim, Color(0.45, 0.98, 1.0), 16, 0.26, 1.3)
 
 	# 电磁后坐力反馈
 	body.velocity -= aim * 110.0
@@ -76,6 +83,7 @@ func _execute(ctx: Dictionary) -> bool:
 				enemy.check_front_shield(start_pos, true)
 			hit_any = true
 			var killed = h.take_damage(beam_damage + extra, aim * 320.0 + Vector2(0, -130.0), true)
+			JuiceManager.spawn_flesh_hit(world, enemy.global_position, aim, 3, killed)
 			if not killed and enemy.has_method("apply_parry_stun"):
 				enemy.apply_parry_stun(0.9, aim)
 			JuiceManager.spawn_burst(world, enemy.global_position, aim, Color(0.35, 0.98, 1.0), 12, 0.22, 1.2)

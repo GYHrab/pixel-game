@@ -2,6 +2,8 @@ extends SkillBase
 class_name BlinkSlashSkill
 
 const VfxNodeScript = preload("res://vfx/VfxNode.gd")
+const SpectacleScript = preload("res://vfx/SkillSpectacleVfx.gd")
+const PixelVfxScript = preload("res://vfx/PixelVfxSprite.gd")
 
 # 000号原生 I 键技能：本能瞬移斩（8 方向防穿墙瞬移斩穿路径敌人，击杀/精准弹反减 CD）
 @export var blink_distance: float = 180.0
@@ -59,11 +61,16 @@ func _execute(ctx: Dictionary) -> bool:
 			break
 
 	var world = body.get_parent()
-	# 1. 路径残影链
-	for i in range(5):
+	if "movement" in body and body.movement and absf(aim.x) > 0.05:
+		body.movement.facing = signf(aim.x)
+	if body.has_method("play_hero_anim"):
+		body.play_hero_anim("katana_charge_release", 0.26, true)
+
+	# 1. 路径真实像素剪影残影链（000号 拔刀突进残影定格在整条瞬移轨迹上！）
+	for i in range(6):
 		var p = start_pos.lerp(end_pos, float(i) / 5.0)
 		var col = Color(0.25, 0.95, 1.0) if (i % 2 == 0) else Color(1.0, 0.22, 0.65)
-		JuiceManager.spawn_afterimage(world, p, Vector2(16, 22), col, 0.24)
+		JuiceManager.spawn_afterimage(world, p, Vector2(16, 22), col, 0.26 + float(i) * 0.02)
 
 	# 毒池落点保护：如果落点在毒池内或贴近毒面上方，抬升到安全空中并给轻微上托
 	var lifted_from_pool = false
@@ -82,12 +89,16 @@ func _execute(ctx: Dictionary) -> bool:
 	elif not body.is_on_floor() and body.velocity.y > -60.0:
 		body.velocity.y = min(body.velocity.y, -95.0)
 
-	# 3. 霓虹撕裂斩击线 + 起止点冲击波
-	var line_vfx = VfxNodeScript.new()
-	line_vfx.setup_blink_line(start_pos, end_pos, Color(1.0, 0.22, 0.68), 0.34)
-	world.add_child(line_vfx)
-	JuiceManager.spawn_shockwave(world, start_pos, 26.0, 3.0, Color(0.25, 0.95, 1.0), 0.16)
-	JuiceManager.spawn_shockwave(world, end_pos, 40.0, 4.5, Color(1.0, 0.25, 0.72), 0.22)
+	# 3. 真实像素逐帧次元裂刃长廊（katana_blink_rift 192x64，有效区 x=8..182）
+	var seg_len: float = start_pos.distance_to(end_pos)
+	var rift_sc: float = maxf(seg_len / 174.0, 0.55)
+	var rift_center: Vector2 = start_pos + aim * (88.0 * rift_sc)
+	PixelVfxScript.play(world, "katana_blink_rift", rift_center, aim.angle(), false, Vector2(rift_sc, 1.0), Color.WHITE, 1.0, 0.85, 0.0, 8)
+	JuiceManager.spawn_mach_cone(world, start_pos + aim * 14.0, aim, 26.0, Color(0.25, 0.95, 1.0), 0.18)
+	JuiceManager.spawn_hit_cross(world, end_pos, aim.angle() + 0.35, 34.0, Color(1.0, 0.25, 0.72), 0.22)
+	JuiceManager.spawn_mach_cone(world, end_pos, aim, 44.0, Color(1.0, 0.25, 0.72), 0.22)
+	JuiceManager.kick_camera(aim, 6.5)
+	JuiceManager.punch_zoom(0.05)
 	JuiceManager.play_blink_slash_sfx()
 
 	# 4. 判定路径上所有敌人
@@ -108,12 +119,14 @@ func _execute(ctx: Dictionary) -> bool:
 			hit_any = true
 			var kb = aim * 300.0 + Vector2(0.0, -140.0)
 			var killed = h.take_damage(slash_damage + extra_dmg, kb, true)
+			JuiceManager.spawn_hit_cross(world, enemy.global_position, aim.angle() + 0.48, 36.0, Color(1.0, 0.3, 0.78), 0.22)
+			JuiceManager.spawn_flesh_hit(world, enemy.global_position, aim, 3 if killed else 2, killed)
 			JuiceManager.spawn_burst(world, enemy.global_position, aim, Color(1.0, 0.3, 0.78), 18, 0.30, 1.35)
 			if killed:
 				kills += 1
 				if loadout:
 					loadout.on_heavy_or_skill_kill()
-				JuiceManager.spawn_shockwave(world, enemy.global_position, 48.0, 5.0, Color(1.0, 0.9, 0.3), 0.22)
+				JuiceManager.spawn_hit_cross(world, enemy.global_position, aim.angle() + 0.8, 42.0, Color(1.0, 0.9, 0.3), 0.22)
 
 	# 击杀反馈与本技能自身击杀减 CD（延迟到 try_cast 设完冷却后扣减，用 call_deferred 确保生效）
 	if hit_any:

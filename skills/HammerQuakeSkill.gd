@@ -5,6 +5,8 @@ class_name HammerQuakeSkill
 # 猛踏砸地向两侧炸出双股 165px 熔岩地裂波：高伤 + 100% 破盾 + 挑飞眩晕 + 震碎周围门/红罐/子弹！
 
 const VfxNodeScript = preload("res://vfx/VfxNode.gd")
+const SpectacleScript = preload("res://vfx/SkillSpectacleVfx.gd")
+const PixelVfxScript = preload("res://vfx/PixelVfxSprite.gd")
 
 @export var quake_range: float = 165.0
 @export var quake_damage: int = 4
@@ -24,18 +26,20 @@ func _execute(ctx: Dictionary) -> bool:
 
 	if body.has_method("grant_invuln"):
 		body.grant_invuln(0.32)
+	if body.has_method("play_hero_anim"):
+		body.play_hero_anim("hammer_quake_slam", 0.36, true)
+	JuiceManager.spawn_afterimage(world, origin, Vector2(16, 22), Color(1.0, 0.52, 0.18), 0.26)
 	if not body.is_on_floor():
 		body.velocity.y = max(body.velocity.y, 420.0)
 	else:
 		body.velocity.x *= 0.25
 
-	# 双向递进熔岩地裂冲击波
-	JuiceManager.spawn_shockwave(world, origin + Vector2(0, 8), 88.0, 7.0, Color(1.0, 0.42, 0.16), 0.28)
-	for side in [-1.0, 1.0]:
-		for i in range(1, 4):
-			var p = origin + Vector2(side * float(i) * 52.0, 8.0)
-			JuiceManager.spawn_shockwave(world, p, 38.0 + float(i) * 6.0, 5.0, Color(1.0, 0.62, 0.20), 0.22 + float(i) * 0.04)
-			JuiceManager.spawn_burst(world, p, Vector2(side * 0.3, -1.0), Color(1.0, 0.85, 0.30), 8, 0.26, 1.2)
+	# 真实像素逐帧地裂：12 帧双向递进岩浆石柱 + 沸腾裂谷 + 碎石雨（hammer_quake 224x112）
+	var quake_sc: float = clampf(quake_range / 112.0, 0.8, 2.0)
+	PixelVfxScript.play(world, "hammer_quake", origin + Vector2(0.0, 11.0 - 36.0 * quake_sc), 0.0, false, quake_sc, Color.WHITE, 1.0, 0.8, 0.0, 8)
+	PixelVfxScript.play(world, "hammer_slam", origin + Vector2(0.0, 11.0 - 30.0), 0.0, false, 1.05, Color.WHITE, 1.0, 0.72, 0.0, 8)
+	JuiceManager.kick_camera(Vector2.DOWN, 8.0)
+	JuiceManager.punch_zoom(0.065)
 
 	# 震碎周围门/红罐/贴脸子弹
 	for door in body.get_tree().get_nodes_in_group("doors"):
@@ -74,6 +78,8 @@ func _execute(ctx: Dictionary) -> bool:
 					body.notify_enemy_killed()
 			elif enemy.has_method("apply_parry_stun"):
 				enemy.apply_parry_stun(1.5, Vector2(dir_x, 0.0))
+			JuiceManager.spawn_hit_cross(world, enemy.global_position, 0.42 * dir_x, 32.0, Color(1.0, 0.88, 0.32), 0.20)
+			JuiceManager.spawn_flesh_hit(world, enemy.global_position, Vector2(dir_x, -0.5), 3, killed)
 			JuiceManager.spawn_burst(world, enemy.global_position, Vector2(dir_x, -0.6), Color(1.0, 0.72, 0.24), 14, 0.28, 1.3)
 
 	JuiceManager.hitstop(0.10 if hit_any else 0.04)

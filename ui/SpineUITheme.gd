@@ -46,6 +46,19 @@ const TEXT_PRIMARY := Color(0.96, 0.98, 1.0, 1.0)
 const TEXT_SECONDARY := Color(0.74, 0.82, 0.91, 0.95)
 const TEXT_MUTED := Color(0.52, 0.61, 0.72, 0.88)
 
+static var _cached_pixel_font: Font = null
+
+static func get_pixel_font() -> Font:
+	if _cached_pixel_font != null:
+		return _cached_pixel_font
+	var f = load("res://assets/fonts/pixel_font.ttf")
+	if f is FontFile:
+		f.antialiasing = TextServer.FONT_ANTIALIASING_NONE
+		f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
+		_cached_pixel_font = f
+		return _cached_pixel_font
+	return ThemeDB.fallback_font
+
 static func setup_hd_control(ctrl: Control, ignore_mouse: bool = true) -> void:
 	ctrl.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	ctrl.position = Vector2.ZERO

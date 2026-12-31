@@ -5,6 +5,8 @@ class_name BoneStormSkill
 # 以自身为中心 130px 瞬间刺出 12 道绯红白骨尖刺（4 伤 + 必破盾 + 震晕 1.8s，命中 ≥2 名敌人或击杀即回 1 血）！
 
 const VfxNodeScript = preload("res://vfx/VfxNode.gd")
+const SpectacleScript = preload("res://vfx/SkillSpectacleVfx.gd")
+const PixelVfxScript = preload("res://vfx/PixelVfxSprite.gd")
 
 @export var burst_radius: float = 130.0
 @export var burst_damage: int = 4
@@ -31,19 +33,15 @@ func _execute(ctx: Dictionary) -> bool:
 
 	if body.has_method("grant_invuln"):
 		body.grant_invuln(0.30)
+	if body.has_method("play_hero_anim"):
+		body.play_hero_anim("parry", 0.28, true)
+	JuiceManager.spawn_afterimage(world, origin, Vector2(16, 22), Color(0.96, 0.20, 0.36), 0.26)
 
-	# 12 根放射状骨刺视觉 + 双层血肉震荡环
-	for i in range(12):
-		var ang = float(i) * (TAU / 12.0) + randf_range(-0.08, 0.08)
-		var dir = Vector2(cos(ang), sin(ang))
-		var len_r = burst_radius * randf_range(0.78, 1.04)
-		var spike = VfxNodeScript.new()
-		var col = Color(0.96, 0.20, 0.36) if i % 2 == 0 else Color(0.95, 0.90, 0.86)
-		spike.setup_blink_line(origin + dir * 10.0, origin + dir * len_r, col, 0.28)
-		world.add_child(spike)
+	# 真实像素逐帧 16 根弯曲锯齿白骨巨牙破土刺出 + 暗红血雾（bone_nova 192x128，地面线 y=92）
+	var bone_sc: float = clampf(burst_radius / 112.0, 0.85, 1.45)
+	PixelVfxScript.play(world, "bone_nova", origin + Vector2(0.0, 11.0 - 28.0 * bone_sc), 0.0, false, bone_sc, Color.WHITE, 1.0, 0.8, 0.0, 8)
+	JuiceManager.punch_zoom(0.065)
 
-	JuiceManager.spawn_shockwave(world, origin, burst_radius, 7.0, Color(1.0, 0.22, 0.40), 0.28)
-	JuiceManager.spawn_shockwave(world, origin, burst_radius * 0.62, 4.5, Color(0.98, 0.88, 0.82), 0.20)
 	JuiceManager.spawn_burst(world, origin, Vector2.UP, Color(1.0, 0.26, 0.42), 24, 0.32, 1.4)
 
 	# 顺带震碎周围门与红罐、清空贴脸子弹
@@ -74,6 +72,7 @@ func _execute(ctx: Dictionary) -> bool:
 			hits += 1
 			var d = rel.normalized() if rel.length() > 2.0 else Vector2.UP
 			var killed = h.take_damage(burst_damage + extra, d * 340.0 + Vector2(0, -210.0), true)
+			JuiceManager.spawn_flesh_hit(world, enemy.global_position, d, 3, killed)
 			if not killed and enemy.has_method("apply_parry_stun"):
 				enemy.apply_parry_stun(1.8, d)
 			if killed:

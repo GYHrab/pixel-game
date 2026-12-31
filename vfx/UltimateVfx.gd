@@ -1,6 +1,8 @@
 extends CanvasLayer
 class_name UltimateVfx
 
+const PixelVfxScript = preload("res://vfx/PixelVfxSprite.gd")
+
 # 终极大招独立视觉表现层（《鬼泣》次元斩·绝 × 《武士零》冷峻黑红刀裂风）
 # 全部用锐利菱形刀锋多边形、空间裂痕定格、四角星芒与镜头缩放实现，告别廉价辐射线条！
 
@@ -21,13 +23,18 @@ var _shatter_timer: float = 0.0
 
 # 空间裂痕刀网：[{a: Vector2, b: Vector2, width: float, col: Color, age: float, shattered: bool}]
 var _rifts: Array = []
+var _rift_tex: Texture2D = null
+var _star_tex: Texture2D = null
 
 func _ready() -> void:
 	layer = 5
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_rift_tex = PixelVfxScript.get_texture("katana_blink_rift")
+	_star_tex = PixelVfxScript.get_texture("star_glint")
 	_canvas = Control.new()
 	_canvas.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_canvas.draw.connect(_on_draw)
 	add_child(_canvas)
 
@@ -143,12 +150,19 @@ func _draw_star_glint(center: Vector2, rx: float, ry: float, col: Color) -> void
 	_canvas.draw_colored_polygon(h_poly, col)
 	_canvas.draw_colored_polygon(v_poly, col)
 
+func _draw_pixel_strip(tex: Texture2D, fw: int, fh: int, frame_idx: int, center: Vector2, rot: float, sx: float, sy: float, col: Color) -> void:
+	if tex == null or _canvas == null:
+		return
+	_canvas.draw_set_transform(center, rot, Vector2(sx, sy))
+	_canvas.draw_texture_rect_region(tex, Rect2(-fw * 0.5, -fh * 0.5, fw, fh), Rect2(frame_idx * fw, 0, fw, fh), col)
+	_canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
 func _on_draw() -> void:
 	var vp = _canvas.get_viewport_rect().size
 	var w = vp.x
 	var h = vp.y
 
-	# 1. 深邃午夜黑压暗层 + 电影宽银幕黑边
+	# 1. 午夜暗场 + 电影宽银幕
 	if _dim_alpha > 0.01:
 		_canvas.draw_rect(Rect2(0, 0, w, h), Color(0.012, 0.014, 0.028, _dim_alpha))
 	if _bar_ratio > 0.01:
@@ -158,45 +172,51 @@ func _on_draw() -> void:
 		_canvas.draw_line(Vector2(0, bh), Vector2(w, bh), Color(0.95, 0.22, 0.36, 0.45 * _bar_ratio), 1.0)
 		_canvas.draw_line(Vector2(0, h - bh), Vector2(w, h - bh), Color(0.95, 0.22, 0.36, 0.45 * _bar_ratio), 1.0)
 
-	# 2. 定格在空中的空间裂痕刀网（收刀瞬间一齐撕开碎裂！）
-	var shatter_prog = 1.0 - (_shatter_timer / 0.36) if _shatter_timer > 0.0 else 0.0
+	# 2. 像素空间裂痕刀网（katana_blink_rift 192x64 真实序列帧）
+	var shatter_prog: float = clampf(1.0 - (_shatter_timer / 0.36), 0.0, 1.0) if _shatter_timer > 0.0 else 0.0
 	for r in _rifts:
 		var a: Vector2 = r["a"]
 		var b: Vector2 = r["b"]
 		var col: Color = r["col"]
-		if r["shattered"]:
-			# 引爆碎裂瞬间：裂痕瞬间撕宽爆红白，再锐利收细消散！
-			var alpha = clamp(1.0 - shatter_prog, 0.0, 1.0)
-			var widen = r["width"] * (1.0 + sin(shatter_prog * PI) * 2.2) * alpha
-			var burst_col = col.lerp(Color(1.0, 0.24, 0.42), 0.65)
-			_draw_tapered_rift(a, b, widen, Color(burst_col.r, burst_col.g, burst_col.b, alpha * 0.95), Color(1.0, 1.0, 1.0, alpha))
+		var seg: Vector2 = b - a
+		var length: float = maxf(seg.length(), 12.0)
+		var dir: Vector2 = seg / maxf(seg.length(), 0.001)
+		var sx: float = length / 174.0
+		var sy: float = clampf(float(r["width"]) / 8.0, 0.55, 2.6)
+		var center: Vector2 = a + dir * (88.0 * sx)
+		var fi: int = 3
+		var tint := Color(1.0, 1.0, 1.0, 1.0)
+		if bool(r["shattered"]):
+			fi = clampi(5 + int(shatter_prog * 4.99), 5, 9)
+			tint = Color(col.r * 0.5 + 0.5, col.g * 0.5 + 0.5, col.b * 0.5 + 0.5, clampf(1.0 - shatter_prog * 0.15, 0.0, 1.0))
 		else:
-			# 冻结悬停态：刚劈出时锐利闪烁，随后化作极细高压发光空间裂纹悬停颤动
-			var flash = clamp(1.0 - r["age"] * 5.0, 0.0, 1.0)
-			var jitter = Vector2(randf_range(-0.6, 0.6), randf_range(-0.6, 0.6))
-			var hw = lerpf(r["width"] * 0.48, r["width"] * 1.15, flash)
-			_draw_tapered_rift(a + jitter, b + jitter, hw, Color(col.r, col.g, col.b, 0.82), Color(1.0, 1.0, 1.0, 0.95))
+			var age: float = float(r["age"])
+			fi = 2 + int(age * 16.0) % 3
+			tint = Color(1.0, 1.0, 1.0, 0.92 + 0.08 * sin(age * 42.0))
+		_draw_pixel_strip(_rift_tex, 192, 64, fi, center, dir.angle(), sx, sy, tint)
 
-	# 3. 极简高对比黑白冲击帧（一刀贯屏 + 角色锐利星芒，绝不画乱糟糟射线轮！）
+	# 3. 极简高对比冲击帧（像素刀裂 + 像素星芒）
 	if _impact_timer > 0.0:
 		var prog = _impact_timer / _impact_max
 		var bg = Color(0.96, 0.97, 1.0, 0.88) if _impact_invert else Color(0.015, 0.015, 0.025, 0.90)
 		var fg = Color(0.02, 0.02, 0.04, 0.98) if _impact_invert else Color(1.0, 1.0, 1.0, 0.98)
 		var accent = Color(0.95, 0.16, 0.30, 0.92)
 		_canvas.draw_rect(Rect2(0, 0, w, h), bg)
-		# 一道斜切全屏的极锐利主斩痕穿过主角位置
 		var p = _focus_screen_pos
 		var d = Vector2(1.0, -0.26).normalized()
-		_draw_tapered_rift(p - d * 480.0, p + d * 480.0, 14.0 * prog + 3.0, accent, fg)
-		# 主角眼部/刀尖锐利星芒闪光
-		_draw_star_glint(p, 58.0 * prog + 18.0, 18.0 * prog + 6.0, fg)
+		_canvas.draw_set_transform(p, d.angle(), Vector2(1.0, 1.0))
+		_canvas.draw_line(Vector2(-w, 0), Vector2(w, 0), Color(accent.r, accent.g, accent.b, 0.9), 3.0 * prog + 1.0)
+		_canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		_draw_pixel_strip(_rift_tex, 192, 64, 2, p, d.angle(), 4.8, 1.4 + 0.6 * prog, fg)
+		_draw_pixel_strip(_star_tex, 48, 48, 2, p, 0.0, 2.4 + prog * 1.2, 2.0 + prog * 1.0, fg)
 
-	# 4. 收刀定格刀锷金白星芒！
+	# 4. 收刀定格：像素刀锷金白星芒序列帧
 	if _sheathe_glint_timer > 0.0:
-		var sp = _sheathe_glint_timer / 0.24
-		var sc = sin(sp * PI)
-		_draw_star_glint(_focus_screen_pos, 46.0 * sc + 8.0, 26.0 * sc + 4.0, Color(1.0, 0.96, 0.72, sp))
-		_draw_star_glint(_focus_screen_pos, 22.0 * sc + 4.0, 12.0 * sc + 2.0, Color(1.0, 1.0, 1.0, sp))
+		var prog2: float = 1.0 - clampf(_sheathe_glint_timer / 0.24, 0.0, 1.0)
+		var fi2: int = clampi(int(prog2 * 7.99), 0, 7)
+		var a2: float = clampf(_sheathe_glint_timer / 0.24 * 1.6, 0.0, 1.0)
+		_draw_pixel_strip(_star_tex, 48, 48, fi2, _focus_screen_pos, 0.0, 2.6, 2.6, Color(1.0, 0.97, 0.80, a2))
+		_draw_pixel_strip(_star_tex, 48, 48, fi2, _focus_screen_pos, PI * 0.25, 1.6, 1.6, Color(1.0, 1.0, 1.0, a2))
 
 	# 5. 引爆瞬白闪
 	if _detonate_flash > 0.01:

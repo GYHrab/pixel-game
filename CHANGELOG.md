@@ -30,6 +30,14 @@
 
 ## 更新历史
 
+### 2026-12-31 — 战斗美术 / 动画流畅度 / 打击感全面返工（像素 VFX + 8~10 帧非均匀时序 + 帧同步判定 + 局部顿帧）
+- **像素逐帧 VFX**（`assets/vfx/pixel_vfx/`、`vfx/PixelVfxSprite.gd`、`assets/shaders/pixel_vfx_glow.gdshader`、`art_pipeline/scripts/build_pixel_vfx_suite.py`）：14 套真实像素序列帧 PNG 精灵表（每帧毫秒 durations）替代代码多边形；刀光 / 熔岩 / 骨刺 / 磁轨炮 / 飙血 / 音爆圈全部 1:1 像素播放，`TEXTURE_FILTER_NEAREST` + 像素发光着色器；附加 3 个辅助像素件（刀锷星芒、能量战矛、巨神锤）。
+- **000 号 8~10 帧非均匀时序**（`art_pipeline/scripts/build_deadcells_000_suite.py`、`components/Hero000Sprite2D.gd`）：断刃 1/2/3 段 8 帧（前摇 50ms）、重锤 9/10/10 帧（135/95/165ms）、长枪 8/8/9 帧（75/95/95ms）；跳跃 6 帧 / 下落 4 帧；manifest 增加 durations 与 active_frame；Godot 4.8 用 `SpriteFrames.add_frame(anim, tex, seconds)` 写入每帧时长并新增 `active_frame` 信号。
+- **帧同步判定 + 真实几何 hitbox + 局部顿帧**（`components/CombatComponent.gd`、`autoload/JuiceManager.gd`、`entities/TestDummy.gd`、`components/HealthComponent.gd`、`ui/DevPanel.gd`）：按 J 前摇不出伤，Active 帧才激活判定箱；断刃 x[4,54] y[-20,14]、重锤 1 段 x[6,72] / 2 段半径 78 / 3 段 x[-10,94] y[-28,18]、长枪 x[8,116] y[-12,10] 且枪尖 x≥68 暴击 +1 伤 +25ms 顿帧；F1「打击感」新增「显示武器真实判定框」；局部顿帧只冻结攻受双方（`Engine.time_scale` 保持 1.0，飙血/刀光/粒子全速）；受击 60Hz 卡肉颤动 + 三段白→亮红→深红闪；三武器独立程序化音效（断刃钢刃割肉 / 重锤 90→24Hz 碎骨闷雷 / 长枪破风穿刺+枪尖金属脆响）。
+- **全像素特效接入**（`vfx/KatanaVfx.gd`、`HammerVfx.gd`、`SpearVfx.gd`、`UltimateVfx.gd`、`skills/*.gd`）：5 个 I/K 技能与 3 个 U 大招（零号裁决像素裂痕+碎玻璃星芒、赤巢震岳像素巨锤+多层地裂、曜石天罚 18 把像素战矛+落地音爆圈）全部改用像素序列帧/贴图。
+- **验证**：`tests/CombatSmokeTest.tscn` 无头压测 47 PASS / 0 FAIL；沙盒 120 帧 0 报错；`tests/VisualCapture.tscn` 实机画面 8 张。
+- **详细实施记录**：`docs/worklogs/2026-12-31-combat-rework.md`
+
 ### 2026-12-30 — 修复无限防反与普攻取消漏洞 + 全面重构防乱按战斗难度
 - **彻底堵死无限弹反 / `L→J` 取消后摇漏洞**（`components/ParryComponent.gd`、`components/CombatComponent.gd`、`entities/Player.gd`）：
   - 仅 **精准弹反（`0.13s` 窗口）** 重置弹反 CD；普通格挡固定触发 `0.38s` CD，空按弹反固定触发 `0.62s` CD。

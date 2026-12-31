@@ -2,6 +2,7 @@ extends CharacterBody2D
 class_name TestDummy
 
 const ProjectileScript = preload("res://entities/Projectile.gd")
+const PixelVfxScript = preload("res://vfx/PixelVfxSprite.gd")
 
 # 3 大真实战术兵种：
 # 1) 默认(is_heavy=false, is_ranged=false) -> 激进刀手（高速追杀 + 跳台追击 + 快节奏 2 连斩）
@@ -64,6 +65,14 @@ var trail_hold_timer: float = 0.0
 var _death_flash_timer: float = 0.0
 var _death_fade_timer: float = 0.0
 var _death_flash_ratio: float = 0.0
+
+# 真正的“卡肉/打肉感”：受击瞬间在顿帧期间以真实时间 60Hz 沿受力方向剧烈高频抖动！
+var _hit_vibe_timer: float = 0.0
+var _hit_vibe_max: float = 0.10
+var _hit_vibe_strength: float = 0.0
+var _hit_vibe_dir: Vector2 = Vector2.RIGHT
+var _hit_vibe_offset: Vector2 = Vector2.ZERO
+var _hit_vibe_phase: float = 0.0
 
 const GRAVITY: float = 1150.0
 const TRAIL_HOLD_DURATION: float = 0.20
@@ -287,7 +296,35 @@ func apply_homerun_flight(dir_x: float) -> void:
 	health.visual_scale = Vector2(1.55, 0.58)
 	queue_redraw()
 
+func _process(delta: float) -> void:
+	if _hit_vibe_timer > 0.0:
+		var real_dt := delta / maxf(Engine.time_scale, 0.01)
+		_hit_vibe_timer = maxf(0.0, _hit_vibe_timer - real_dt)
+		# 60Hz 沿受力方向剧烈卡肉颤动（顿帧冻结期真实时间驱动）
+		_hit_vibe_phase += real_dt * 60.0 * TAU
+		var decay := _hit_vibe_timer / maxf(0.01, _hit_vibe_max)
+		var osc := sin(_hit_vibe_phase) * minf(5.2, _hit_vibe_strength) * decay
+		var perp := Vector2(-_hit_vibe_dir.y, _hit_vibe_dir.x)
+		_hit_vibe_offset = _hit_vibe_dir * osc + perp * (cos(_hit_vibe_phase * 0.83) * minf(5.2, _hit_vibe_strength) * 0.42 * decay)
+		queue_redraw()
+	elif _hit_vibe_offset != Vector2.ZERO:
+		_hit_vibe_offset = Vector2.ZERO
+		queue_redraw()
+
+func lock_hit_vibe(duration: float, heavy: bool) -> void:
+	# 由攻击方以实际局部顿帧时长调用：保证卡肉颤动恰好覆盖整段冻结
+	_hit_vibe_max = maxf(_hit_vibe_max, duration)
+	_hit_vibe_timer = maxf(_hit_vibe_timer, duration)
+	_hit_vibe_strength = maxf(_hit_vibe_strength, 5.2 if heavy else 3.3)
+
 func _on_damaged(amount: int, knockback: Vector2, is_heavy_hit: bool) -> void:
+	# 触发受击高频卡肉抖动（即便引擎处于 0.05x 顿帧中依然 60Hz 剧烈颤动！）
+	_hit_vibe_max = 0.13 if is_heavy_hit else 0.08
+	_hit_vibe_timer = _hit_vibe_max
+	_hit_vibe_strength = 5.8 if is_heavy_hit else 3.4
+	_hit_vibe_dir = knockback.normalized() if knockback.length() > 5.0 else Vector2(-facing, 0.0)
+	_hit_vibe_phase = 0.0
+
 	var prev_hp_f: float = float(clampi(health.hp + amount, 0, health.max_hp))
 	if not _hp_bar_shown:
 		trail_hp = float(health.max_hp)
@@ -369,6 +406,9 @@ func _alert_nearby_squad() -> void:
 				other._alerted = true
 
 func _on_died(_pos: Vector2) -> void:
+	# 致死血肉迸裂 + 地面血泊留痕！
+	if get_parent():
+		JuiceManager.spawn_flesh_hit(get_parent(), global_position, _hit_vibe_dir, 3, true)
 	_hp_bar_shown = true
 	_death_flash_ratio = clampf(trail_hp / float(maxi(1, health.max_hp)), 0.14, 1.0)
 	_death_flash_timer = DEATH_FLASH_DURATION
@@ -413,6 +453,10 @@ func _physics_process(delta: float) -> void:
 			$CollisionShape2D.disabled = false
 			JuiceManager.spawn_burst(get_parent(), global_position, Vector2.UP, Color(0.5, 0.9, 1.0), 8, 0.2)
 			queue_redraw()
+		return
+
+	# 局部顿帧：受击者物理位移冻结（解冻瞬间保留 velocity 狠狠飞出），VFX 不受影响
+	if JuiceManager.is_actor_frozen(self):
 		return
 
 	if _hp_bar_shown:
@@ -637,11 +681,9 @@ func _fire_attack(player: Node2D) -> void:
 	else:
 		# 挥刀前窜压迫感（按楼层梯度动态缩放前窜冲量）
 		velocity.x = _aim_dir.x * _slash_lunge
-		var arc = VfxNode.new()
-		var arc_r = 46.0 if is_heavy else 38.0
-		var arc_col = Color(1.0, 0.42, 0.15) if is_heavy else Color(1.0, 0.2, 0.32)
-		arc.setup_slash_arc(global_position + _aim_dir * 12.0, _aim_dir.angle(), arc_r, 1.1, 8.0 if is_heavy else 6.0, arc_col, 1.0 if _combo_followup_left == 1 else -1.0, 0.14)
-		get_parent().add_child(arc)
+		# 敌方近战像素斩弧（橙红重装 / 猩红刀手）
+		var arc_col = Color(1.0, 0.52, 0.25) if is_heavy else Color(1.0, 0.32, 0.40)
+		PixelVfxScript.play(get_parent(), "katana_slash_1", global_position + _aim_dir * 22.0, _aim_dir.angle(), false, 1.15 if is_heavy else 1.0, arc_col, 1.0, 0.7, 0.0, 6)
 		JuiceManager.play_swing_sfx(2 if is_heavy else 1)
 
 		var was_parried = false
@@ -740,13 +782,22 @@ func _draw() -> void:
 	var sz = Vector2(body_size.x * sc.x, body_size.y * sc.y)
 	var top_left = Vector2(-sz.x * 0.5, body_size.y * 0.5 - sz.y)
 
+	# 施加顿帧高频卡肉抖动偏移！
+	if _hit_vibe_offset != Vector2.ZERO:
+		draw_set_transform(_hit_vibe_offset, 0.0, Vector2.ONE)
+
 	var col = Color(0.68, 0.22, 0.92) if is_ranged else (Color(0.95, 0.44, 0.14) if is_heavy else Color(0.92, 0.18, 0.34))
 	if health.hp_ratio() <= 0.4:
 		col = col.darkened(0.28)
 	if _stun_timer > 0.0:
 		col = Color(0.75, 0.72, 0.35)
-	if health.is_flashing():
+	var flash_st: int = health.get_flash_stage() if health.has_method("get_flash_stage") else (2 if health.is_flashing() else 0)
+	if flash_st == 3:
 		col = Color(1.0, 1.0, 1.0)
+	elif flash_st == 2:
+		col = Color(1.0, 0.62, 0.58)
+	elif flash_st == 1:
+		col = Color(0.72, 0.05, 0.12)
 
 	# 三兵种差异化战术剪影（一眼区分：刀手 / 持盾重装 / 红线狙击手！）
 	if is_heavy:

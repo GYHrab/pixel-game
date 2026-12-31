@@ -5,6 +5,7 @@ const KatanaVfxScript = preload("res://vfx/KatanaVfx.gd")
 const HammerVfxScript = preload("res://vfx/HammerVfx.gd")
 const SpearVfxScript = preload("res://vfx/SpearVfx.gd")
 const VfxNodeScript = preload("res://vfx/VfxNode.gd")
+const PixelVfxScript = preload("res://vfx/PixelVfxSprite.gd")
 
 signal attack_started(combo_step: int, aim: Vector2)
 signal attack_hit(target: Node, combo_step: int, is_kill: bool)
@@ -47,6 +48,28 @@ signal combo_tech_triggered(text: String)
 @export var heavy_shake: float = 7.5
 @export var kill_shake: float = 9.5
 
+# F1 开发者面板：显示武器真实判定框（红色=当前武器真实 hitbox，金色=枪尖暴击区）
+@export var show_hitboxes: bool = false
+
+# Active 帧延迟（毫秒表，与 hero000_dc/manifest.json 的 durations 前摇累计严格一致）
+const ACTIVE_FRAME_DELAYS: Dictionary = {
+	"katana_slash_1": 0.050, "katana_slash_2": 0.050, "katana_slash_3": 0.050,
+	"hammer_slash_1": 0.135, "hammer_slash_2": 0.095, "hammer_slash_3": 0.165,
+	"spear_slash_1": 0.075, "spear_slash_2": 0.095, "spear_slash_3": 0.095,
+}
+# 三武器真实几何判定箱（角色中心为原点，x=前方，y=下方；按挥砍方向旋转）
+# katana: 前方 x[+4,+54] y[-20,+14]；hammer：1段 x[+6,+72] y[-24,+16] / 2段半径78 / 3段 x[-10,+94] y[-28,+18]；
+# spear：x[+8,+116] y[-12,+10]，远端 x[+68,+116] 为枪尖暴击区。
+const ATTACK_HITBOXES: Dictionary = {
+	"katana": {"type": "rect", "rect": Rect2(4.0, -20.0, 50.0, 34.0)},
+	"hammer": {
+		"1": {"type": "rect", "rect": Rect2(6.0, -24.0, 66.0, 40.0)},
+		"2": {"type": "circle", "radius": 78.0},
+		"3": {"type": "rect", "rect": Rect2(-10.0, -28.0, 104.0, 46.0)},
+	},
+	"spear": {"type": "rect", "rect": Rect2(8.0, -12.0, 108.0, 22.0), "tip_x0": 68.0},
+}
+
 var body: CharacterBody2D = null
 var weapon_vfx: WeaponVfxBase = null
 var _vfx_map: Dictionary = {}
@@ -79,6 +102,11 @@ var _air_hit_streak: int = 0                # 空中命中连击计数（触发�
 var _fast_charge_active: bool = false       # 黑猴式切手技：连击命中后长按J蓄力翻倍
 var _fast_charge_window: float = 0.0        # 命中2刀后保留 1.25s 切手技快蓄资格（彻底修复第3下吞层数Bug！）
 var _pending_dimension_cuts: Array = []     # 赛博树 3 阶「延迟次元斩」队列：[{target, pos, timer}]
+
+# 帧同步普攻状态：前摇期间只蓄势不出伤，Active 帧才激活判定箱
+var _pending_attack: Dictionary = {}
+var _last_debug_hitbox: Dictionary = {}
+var _debug_hitbox_ttl: float = 0.0
 
 # 蓄力状态
 var is_charging: bool = false
@@ -299,6 +327,16 @@ func tick(delta: float, attack_pressed: bool, attack_held: bool, aim_dir: Vector
 	_since_last_attack += window_dt
 	_tick_dimension_cuts(delta)
 
+	# 帧同步普攻：前摇计时（顿帧期间暂停），到 Active 延迟仍未收到精灵帧信号时兜底触发
+	if not _pending_attack.is_empty():
+		_pending_attack["elapsed"] = float(_pending_attack.get("elapsed", 0.0)) + window_dt
+		if float(_pending_attack["elapsed"]) >= float(_pending_attack.get("active_delay", 0.08)):
+			_resolve_pending_attack()
+	if _debug_hitbox_ttl > 0.0:
+		_debug_hitbox_ttl = maxf(0.0, _debug_hitbox_ttl - window_dt)
+		if _debug_hitbox_ttl <= 0.0:
+			_last_debug_hitbox.clear()
+
 	# 鬼泣停顿窗口刚开启时：触发一次清脆刀锷金闪 + 提示微音，让节奏点肉眼可见！
 	if is_pause_combo_window() and not _pause_cue_played:
 		_pause_cue_played = true
@@ -386,6 +424,72 @@ func tick(delta: float, attack_pressed: bool, attack_held: bool, aim_dir: Vector
 					JuiceManager.spawn_burst(body.get_parent(), body.global_position, Vector2.UP, col, 3 if charge_tier == 2 else 5, 0.16, 0.65)
 					_charge_spark_timer = 0.10 if charge_tier >= 3 else 0.16
 
+func on_hero_active_frame(anim_name: String, _frame_idx: int) -> void:
+	# Hero000Sprite2D 到达 manifest.active_frame 时发出信号 → 此刻才激活判定箱
+	if _pending_attack.is_empty():
+		return
+	if str(_pending_attack.get("anim_name", "")) == anim_name:
+		_resolve_pending_attack()
+
+func _expected_attack_anim(weapon_id: String, combo_step: int, aim: Vector2, is_heavy: bool) -> String:
+	var w: String = weapon_id if weapon_id in ["katana", "hammer", "spear"] else "katana"
+	if aim.y < -0.55:
+		return w + "_up_slash"
+	if body != null and not body.is_on_floor() and aim.y > 0.55:
+		return w + "_down_pogo"
+	if is_heavy or combo_step >= 3:
+		return w + "_slash_3"
+	if combo_step == 2:
+		return w + "_slash_2"
+	return w + "_slash_1"
+
+func _get_active_delay(anim_name: String) -> float:
+	return float(ACTIVE_FRAME_DELAYS.get(anim_name, 0.08))
+
+func _get_attack_hitbox(weapon_id: String, combo_step: int) -> Dictionary:
+	if weapon_id == "hammer":
+		var key: String = str(clampi(combo_step, 1, 3))
+		var table: Dictionary = ATTACK_HITBOXES["hammer"]
+		return table.get(key, table["1"])
+	return ATTACK_HITBOXES.get(weapon_id, ATTACK_HITBOXES["katana"])
+
+func _to_hitbox_local(world_pos: Vector2, aim: Vector2) -> Vector2:
+	var rel: Vector2 = world_pos - body.global_position
+	var a: Vector2 = aim.normalized() if aim.length() > 0.01 else Vector2.RIGHT
+	var along: float = rel.dot(a)
+	var perp := Vector2(-a.y, a.x)
+	var lateral: float = rel.dot(perp)
+	if a.x < -0.05:
+		lateral = -lateral
+	return Vector2(along, lateral)
+
+func _point_in_hitbox(local: Vector2, hb: Dictionary) -> bool:
+	if str(hb.get("type", "rect")) == "circle":
+		return local.length() <= float(hb.get("radius", 0.0))
+	var r: Rect2 = hb.get("rect", Rect2())
+	return r.has_point(local)
+
+func get_debug_hitbox_shapes() -> Array:
+	# 供 Player._draw 绘制 F1 真实判定框
+	var out: Array = []
+	if body == null:
+		return out
+	if not _pending_attack.is_empty():
+		out.append({
+			"hb": _get_attack_hitbox(str(_pending_attack["weapon"]), int(_pending_attack["combo_step"])),
+			"aim": _pending_attack["aim"],
+			"origin": body.global_position,
+			"color": Color(1.0, 0.86, 0.30, 0.85),
+		})
+	if not _last_debug_hitbox.is_empty():
+		out.append({
+			"hb": _last_debug_hitbox["hb"],
+			"aim": _last_debug_hitbox["aim"],
+			"origin": _last_debug_hitbox["origin"],
+			"color": Color(1.0, 0.26, 0.32, 0.95),
+		})
+	return out
+
 func _execute_attack(aim_dir: Vector2) -> void:
 	# 普攻出手立刻撤掉尚未触发的弹反架势并结算冷却（防普攻取消弹反后摇 / 边砍边防反）
 	if body and "parry" in body and body.parry and body.parry.has_method("cancel_for_attack"):
@@ -471,131 +575,169 @@ func _execute_attack(aim_dir: Vector2) -> void:
 		if body.velocity.y > 25.0:
 			body.velocity.y = 25.0
 
-	if weapon_vfx:
-		if is_dash_atk:
-			weapon_vfx.play_dash_attack(body.get_parent(), body.global_position, aim)
-		else:
-			weapon_vfx.play_swing(body.get_parent(), body.global_position, aim, combo_step)
-	JuiceManager.play_swing_sfx(3 if is_dash_atk else combo_step)
-	emit_signal("attack_started", combo_step, aim)
-
+	# ===== 前摇阶段：只播前摇动作与武器专属挥风声，此时完全不出伤 =====
 	var loadout: LoadoutComponent = body.loadout if ("loadout" in body) else null
 	var reach = (heavy_range if is_heavy else (light_range * (loadout.get_light_range_mult() if loadout else 1.0))) * (1.32 if is_dash_atk else 1.0)
 	var base_dmg = int(combo_dmgs[step_idx])
 	var dmg = base_dmg + (1 if is_dash_atk else 0) + (loadout.get_attack_bonus_damage(is_heavy or is_dash_atk, in_slowmo) if loadout else 0)
 	if in_slowmo:
-		dmg = int(ceil(float(dmg) * 1.6))  # 慢放背刺暴击派生！
-
-	var is_launcher = false  # Step 4.2: 灰盒期间禁用 W+J 上挑及空中追击（逻辑留档不删）
+		dmg = int(ceil(float(dmg) * 1.6))
+	var is_launcher = false
 	var is_down_slash = (aim.y > 0.6 and not body.is_on_floor())
-	var kb_power = (310.0 if is_heavy else 190.0) * knockback_mult
-	var kb_up = -465.0 if is_launcher else ((-150.0 if is_heavy else -90.0) * knockback_mult)
-	var reach_eff = reach * (1.10 if (is_launcher or is_down_slash) else 1.0)
+	var facing_x = body.movement.facing if ("movement" in body and body.movement) else (sign(aim.x) if abs(aim.x) > 0.1 else 1.0)
+	var expected_anim: String = _expected_attack_anim(active_w, combo_step, aim, is_heavy)
+	var active_delay: float = _get_active_delay(expected_anim)
 
-	_hit_world_props(reach_eff, aim)
+	JuiceManager.play_swing_sfx_weapon(active_w, 3 if is_dash_atk else combo_step)
+	emit_signal("attack_started", combo_step, aim)
+	_pending_attack = {
+		"weapon": active_w,
+		"combo_step": combo_step,
+		"aim": aim,
+		"anim_name": expected_anim,
+		"is_heavy": is_heavy,
+		"is_dash_atk": is_dash_atk,
+		"is_launcher": is_launcher,
+		"is_down_slash": is_down_slash,
+		"in_slowmo": in_slowmo,
+		"dmg": dmg,
+		"reach": reach,
+		"facing_x": facing_x,
+		"active_delay": active_delay,
+		"elapsed": 0.0,
+		"loadout": loadout,
+	}
+
+func _hitbox_max_extent(hb: Dictionary) -> float:
+	if str(hb.get("type", "rect")) == "circle":
+		return float(hb.get("radius", 0.0))
+	var r: Rect2 = hb.get("rect", Rect2())
+	return maxf(absf(r.position.x), absf(r.end.x))
+
+func _resolve_pending_attack() -> void:
+	# Active 帧爆发：此刻才真正激活判定箱、播像素刀光 / 噪帧特效与命中反馈
+	if _pending_attack.is_empty():
+		return
+	if body == null or not is_instance_valid(body):
+		_pending_attack.clear()
+		return
+	var atk: Dictionary = _pending_attack.duplicate()
+	_pending_attack.clear()
+
+	var aim: Vector2 = atk["aim"]
+	var combo_step: int = int(atk["combo_step"])
+	var active_w: String = str(atk["weapon"])
+	var is_heavy: bool = bool(atk["is_heavy"])
+	var is_dash_atk: bool = bool(atk["is_dash_atk"])
+	var is_launcher: bool = bool(atk["is_launcher"])
+	var is_down_slash: bool = bool(atk["is_down_slash"])
+	var in_slowmo: bool = bool(atk["in_slowmo"])
+	var dmg: int = int(atk["dmg"])
+	var reach: float = float(atk["reach"])
+	var facing_x: float = float(atk["facing_x"])
+	var loadout: LoadoutComponent = atk.get("loadout")
+
+	var hb: Dictionary = _get_attack_hitbox(active_w, combo_step)
+	_last_debug_hitbox = {"hb": hb, "aim": aim, "origin": body.global_position}
+	_debug_hitbox_ttl = 0.30
+
+	# 同步播放真实像素逐帧刀光 / 锤焰 / 枪芒序列帧
+	if weapon_vfx:
+		if is_dash_atk:
+			weapon_vfx.play_dash_attack(body.get_parent(), body.global_position, aim)
+		else:
+			weapon_vfx.play_swing(body.get_parent(), body.global_position, aim, combo_step)
+
+	var reach_eff = reach * (1.10 if (is_launcher or is_down_slash) else 1.0)
+	_hit_world_props(maxf(reach_eff, _hitbox_max_extent(hb)), aim)
 
 	var hit_any = false
 	var killed_any = false
 	var launched_any = false
 	var juggled_air_hit = false
 	var tipper_hit = false
-	var facing_x = body.movement.facing if ("movement" in body and body.movement) else (sign(aim.x) if abs(aim.x) > 0.1 else 1.0)
+	var hit_enemies: Array = []
 	for enemy in get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(enemy) or not enemy.has_method("get_health"):
 			continue
 		var h: HealthComponent = enemy.get_health()
 		if h == null or h.is_dead:
 			continue
+		# 真实几何判定箱：把敌人相对位置投影到挥砍局部坐标系 (前方 x, 侧向 y)
+		var local: Vector2 = _to_hitbox_local(enemy.global_position, aim)
+		if not _point_in_hitbox(local, hb):
+			continue
 		var to_enemy = enemy.global_position - body.global_position
 		var dist = to_enemy.length()
-		var along = to_enemy.dot(aim)
-		var perp = abs(to_enemy.x * (-aim.y) + to_enemy.y * aim.x)
-		var in_hitbox = false
-		if active_w == "spear":
-			# 穿刺长枪：超长直线贯穿判定（宽 26px 走廊穿串，不像刀锤的短扇形！）
-			in_hitbox = (along >= -10.0 and along <= reach_eff and perp <= 26.0)
-		elif active_w == "hammer":
-			# 重型拆解锤：第 2 段为 360° 全周旋风回环（78px 扫开四周！），第 3 段为大范围砸地冲击波
-			if combo_step == 2:
-				in_hitbox = dist <= 78.0
-			elif combo_step == 3:
-				in_hitbox = dist <= reach_eff and (dist < 56.0 or to_enemy.normalized().dot(aim) > -0.1)
-			else:
-				in_hitbox = dist <= reach_eff and (dist < 38.0 or to_enemy.normalized().dot(aim) > 0.15)
-		else:
-			in_hitbox = dist <= reach_eff and (dist < 24.0 or to_enemy.normalized().dot(aim) > 0.35)
-		# W+J 上挑宽扇形捞人 & S+J 空中下劈宽容错箱
-		if not in_hitbox and is_launcher:
-			if to_enemy.x * facing_x >= -16.0 and to_enemy.y <= 26.0 and to_enemy.y >= -reach_eff:
-				in_hitbox = true
-		elif not in_hitbox and is_down_slash:
-			if abs(to_enemy.x) <= 34.0 and to_enemy.y >= -10.0 and to_enemy.y <= reach_eff:
-				in_hitbox = true
-		if in_hitbox:
-			# 持盾防暴兵正面盾判定：重锤重击/冲刺砸、穿刺枪重刺/冲刺穿、慢放背刺均可直接破盾！
-			var breaks_shield = ((active_w == "hammer" or active_w == "spear") and (is_heavy or is_dash_atk)) or in_slowmo
-			if enemy.has_method("check_front_shield"):
-				var shield_res = enemy.check_front_shield(body.global_position, breaks_shield)
-				if shield_res == "blocked":
-					body.velocity.x = -sign(to_enemy.x) * 140.0
-					continue
-			hit_any = true
-			var final_dmg = dmg
-			var is_tipper = (active_w == "spear" and along >= 52.0)
-			if is_tipper:
-				final_dmg += 1
-				tipper_hit = true
-				JuiceManager.spawn_burst(body.get_parent(), enemy.global_position, aim, Color(1.0, 0.94, 0.42), 10, 0.22, 1.3)
-				JuiceManager.spawn_shockwave(body.get_parent(), enemy.global_position, 28.0, 3.5, Color(1.0, 0.94, 0.42), 0.16)
-			var enemy_airborne = not enemy.is_on_floor()
-			var kb = Vector2(facing_x * 26.0 if is_launcher else aim.x * kb_power, kb_up)
-			if not is_launcher and not is_down_slash and enemy_airborne:
-				# 空中平A打浮空怪：水平微收拢，垂直托住不掉下来！
-				kb = Vector2(facing_x * 42.0, -165.0)
-			var killed = h.take_damage(final_dmg, kb, is_heavy or is_launcher or in_slowmo or is_tipper)
-			if not killed:
-				if is_launcher:
-					launched_any = true
-					var ideal_x = body.global_position.x + facing_x * 32.0
-					var l_vy = -395.0 if ("is_heavy" in enemy and enemy.is_heavy) else -465.0
-					if enemy.has_method("apply_launch_juggle"):
-						enemy.apply_launch_juggle(l_vy, 0.90, ideal_x)
-					# 脚底拔地冲击圈 + 垂直升龙气柱线！
-					var epos = enemy.global_position
-					JuiceManager.spawn_shockwave(body.get_parent(), epos + Vector2(0, 10), 38.0, 3.5, Color(0.35, 0.96, 1.0), 0.18)
-					JuiceManager.spawn_burst(body.get_parent(), epos + Vector2(0, 8), Vector2.UP, Color(0.5, 0.98, 1.0), 14, 0.28, 1.35)
-				elif is_down_slash and enemy_airborne and enemy.has_method("apply_aerial_spike"):
-					# 空中 S+J 命中浮空怪：暴力扣杀砸向地面！
-					enemy.apply_aerial_spike(aim.x * 130.0, 640.0)
-				elif enemy_airborne:
-					juggled_air_hit = true
-					if enemy.has_method("apply_launch_juggle"):
-						enemy.apply_launch_juggle(-165.0, 0.55)
-			if not is_heavy and loadout:
-				loadout.on_light_hit()
-			if killed:
-				killed_any = true
-				if is_heavy:
-					_try_flesh1_heal()
-					if loadout:
-						loadout.on_heavy_or_skill_kill()
-			if weapon_vfx:
-				weapon_vfx.play_hit(body.get_parent(), enemy.global_position, aim, combo_step, killed)
-			emit_signal("attack_hit", enemy, combo_step, killed)
+		# 持盾防暴兵正面盾判定：重锤重击/冲刺砸、穿刺枪重刺/冲刺穿、慢放背刺均可直接破盾！
+		var breaks_shield = ((active_w == "hammer" or active_w == "spear") and (is_heavy or is_dash_atk)) or in_slowmo
+		if enemy.has_method("check_front_shield"):
+			var shield_res = enemy.check_front_shield(body.global_position, breaks_shield)
+			if shield_res == "blocked":
+				body.velocity.x = -sign(to_enemy.x) * 140.0
+				continue
+		hit_any = true
+		hit_enemies.append(enemy)
+		var final_dmg = dmg
+		# 枪尖暴击区：远端 x[+68,+116] → 额外 +1 伤 + 金色像素暴击星闪 + 追加 25ms 顿帧
+		var is_tipper = (active_w == "spear" and local.x >= float(hb.get("tip_x0", 68.0)))
+		if is_tipper:
+			final_dmg += 1
+			tipper_hit = true
+			JuiceManager.spawn_hit_cross(body.get_parent(), enemy.global_position, aim.angle() + 0.32, 26.0, Color(1.0, 0.94, 0.42), 0.20)
+			JuiceManager.spawn_burst(body.get_parent(), enemy.global_position, aim, Color(1.0, 0.94, 0.42), 10, 0.22, 1.3)
+		var enemy_airborne = not enemy.is_on_floor()
+		var kb_power = (310.0 if is_heavy else 190.0) * knockback_mult
+		if active_w == "hammer":
+			kb_power *= 1.15
+		var kb_up = -465.0 if is_launcher else ((-150.0 if is_heavy else -90.0) * knockback_mult)
+		var kb = Vector2(facing_x * 26.0 if is_launcher else aim.x * kb_power, kb_up)
+		if not is_launcher and not is_down_slash and enemy_airborne:
+			# 空中平A打浮空怪：水平微收拢，垂直托住不掉下来！
+			kb = Vector2(facing_x * 42.0, -165.0)
+		var killed = h.take_damage(final_dmg, kb, is_heavy or is_launcher or in_slowmo or is_tipper)
+		if not killed:
+			if is_launcher:
+				launched_any = true
+				var ideal_x = body.global_position.x + facing_x * 32.0
+				var l_vy = -395.0 if ("is_heavy" in enemy and enemy.is_heavy) else -465.0
+				if enemy.has_method("apply_launch_juggle"):
+					enemy.apply_launch_juggle(l_vy, 0.90, ideal_x)
+				var epos = enemy.global_position
+				JuiceManager.spawn_shockwave(body.get_parent(), epos + Vector2(0, 10), 38.0, 3.5, Color(0.35, 0.96, 1.0), 0.18)
+				JuiceManager.spawn_burst(body.get_parent(), epos + Vector2(0, 8), Vector2.UP, Color(0.5, 0.98, 1.0), 14, 0.28, 1.35)
+			elif is_down_slash and enemy_airborne and enemy.has_method("apply_aerial_spike"):
+				# 空中 S+J 命中浮空怪：暴力扣杀砸向地面！
+				enemy.apply_aerial_spike(aim.x * 130.0, 640.0)
+			elif enemy_airborne:
+				juggled_air_hit = true
+				if enemy.has_method("apply_launch_juggle"):
+					enemy.apply_launch_juggle(-165.0, 0.55)
+		if not is_heavy and loadout:
+			loadout.on_light_hit()
+		if killed:
+			killed_any = true
+			if is_heavy:
+				_try_flesh1_heal()
+				if loadout:
+					loadout.on_heavy_or_skill_kill()
+		if weapon_vfx:
+			weapon_vfx.play_hit(body.get_parent(), enemy.global_position, aim, combo_step, killed)
+		var flesh_lvl := 3 if (killed or active_w == "hammer") else (2 if (is_heavy or is_tipper or in_slowmo) else 1)
+		JuiceManager.spawn_flesh_hit(body.get_parent(), enemy.global_position, aim, flesh_lvl, killed)
+		emit_signal("attack_hit", enemy, combo_step, killed)
 
 	if hit_any:
 		open_switch_cancel_window(0.58)
-		# 断刃独占特性：每次命中返还 I/K 技能 0.35s 冷却（与重锤破盾、长枪枪尖暴击形成三系分工）
+		# 断刃独占特性：每次命中返还 I/K 技能 0.35s 冷却
 		if active_w == "katana":
 			if "innate_skill" in body and body.innate_skill:
 				body.innate_skill.reduce_cooldown(0.35)
 			if "evo_skill" in body and body.evo_skill:
 				body.evo_skill.reduce_cooldown(0.35)
-		# 只要连击命中，刷新 1.25s 黑猴切手技快蓄窗口！
 		if is_heavy or hit_combo_count >= 2:
 			_fast_charge_window = 1.25
 		if launched_any:
-			# 挑飞命中正反馈：玩家微垫步上提 + 开启 0.55s 免费追空高跳窗口！
 			if body.is_on_floor():
 				body.velocity.y = min(body.velocity.y, -115.0)
 			elif body.velocity.y > -150.0:
@@ -603,10 +745,7 @@ func _execute_attack(aim_dir: Vector2) -> void:
 			if "movement" in body and body.movement and body.movement.has_method("grant_launch_chase"):
 				body.movement.grant_launch_chase(0.55)
 		elif juggled_air_hit and not body.is_on_floor() and not is_down_slash:
-			# 空中追砍浮空怪：玩家同步微滞空（仅命中真怪触发，空挥绝不飞天！）
 			body.velocity.y = min(body.velocity.y, -125.0)
-
-		pass  # Step 4: 静音常规招式横幅刷屏
 
 		if not is_heavy and not allow_air_combo_charge:
 			hit_combo_count = min(hit_combo_count + 1, 2)
@@ -617,7 +756,7 @@ func _execute_attack(aim_dir: Vector2) -> void:
 		if not body.is_on_floor():
 			_air_hit_streak += 1
 
-		# 空中下劈命中敌人：触发 POGO（附 0.18s 防换血无敌保护）；若已有空中连击则派生「登龙扣杀下劈」！
+		# 空中下劈命中敌人：触发 POGO（附 0.18s 防换血无敌保护）
 		if is_down_slash:
 			body.velocity.y = -340.0
 			_air_hang_left = 1
@@ -628,23 +767,52 @@ func _execute_attack(aim_dir: Vector2) -> void:
 				emit_signal("combo_tech_triggered", "登龙扣杀下劈!")
 			emit_signal("pogo_bounced")
 
-		var hammer_hs_add = 0.025 if active_w == "hammer" else 0.0
-		var hammer_sh_add = 1.6 if active_w == "hammer" else 0.0
-		if killed_any:
-			JuiceManager.hitstop(kill_hitstop + hammer_hs_add)
-			JuiceManager.shake(kill_shake + hammer_sh_add)
-			JuiceManager.play_hit_sfx(combo_step, true)
-		elif is_heavy or is_dash_atk or launched_any or in_slowmo or tipper_hit:
-			JuiceManager.hitstop((0.075 if (launched_any or is_dash_atk or tipper_hit) else heavy_hitstop) + hammer_hs_add)
-			JuiceManager.shake((6.2 if (launched_any or is_dash_atk or tipper_hit) else heavy_shake) + hammer_sh_add)
-			JuiceManager.play_hit_sfx(3, false)
-		else:
-			JuiceManager.hitstop(light_hitstop + hammer_hs_add)
-			JuiceManager.shake(light_shake + hammer_sh_add)
-			JuiceManager.play_hit_sfx(combo_step, false)
+		# ===== 三武器完全不同的局部顿帧 / 震屏 / 镜头 / 独立材质音效 =====
+		var hs := 0.035
+		var sh := 2.8
+		var kick_amt := 3.0
+		var zoom_amt := 0.035
+		var kick_dir := aim
+		var heavy_moment: bool = is_heavy or is_dash_atk or launched_any or in_slowmo or tipper_hit
+		match active_w:
+			"hammer":
+				# 重锤：超重卡肉 95~130ms + 向下重砸震屏与镜头瞬推
+				hs = 0.130 if killed_any else (0.110 if heavy_moment else 0.095)
+				sh = 11.0 if killed_any else (9.0 if heavy_moment else 7.5)
+				kick_amt = 7.0
+				zoom_amt = 0.085 if killed_any else 0.065
+				kick_dir = Vector2.DOWN
+			"spear":
+				# 长枪：精准 45~85ms（枪尖暴击追加 25ms）+ 水平贯穿推镜
+				hs = (0.085 if killed_any else (0.065 if heavy_moment else 0.045)) + (0.025 if tipper_hit else 0.0)
+				sh = 7.5 if killed_any else (6.2 if heavy_moment else 4.5)
+				kick_amt = 5.0 if tipper_hit else 4.0
+				zoom_amt = 0.05 if tipper_hit else 0.04
+				kick_dir = aim if abs(aim.x) > 0.2 else Vector2(facing_x, 0.0)
+			_:
+				# 断刃：轻快 35~55ms + 小幅切向拉镜
+				hs = 0.055 if (killed_any or heavy_moment) else 0.035
+				sh = 5.6 if killed_any else (4.2 if heavy_moment else 2.8)
+				kick_amt = 3.4 if heavy_moment else 2.4
+				zoom_amt = 0.055 if killed_any else 0.035
+				kick_dir = aim
+
+		# 局部顿帧：只冻结攻受双方的动作 / 物理；飙血、刀光、碎石粒子全速爆发
+		var freeze_actors: Array = [body]
+		for e in hit_enemies:
+			if is_instance_valid(e):
+				freeze_actors.append(e)
+				if e.has_method("lock_hit_vibe"):
+					e.lock_hit_vibe(hs, active_w == "hammer")
+		JuiceManager.hitstop(hs, 0.05, freeze_actors)
+		JuiceManager.shake(sh)
+		JuiceManager.kick_camera(kick_dir, kick_amt)
+		JuiceManager.punch_zoom(zoom_amt)
+		JuiceManager.play_hit_sfx_weapon(active_w, combo_step, killed_any, tipper_hit)
 
 # ===== 鬼泣式节奏停顿派生（J -> J -> 稍停 0.25s -> J） =====
 func _execute_pause_combo(aim: Vector2) -> void:
+	_pending_attack.clear()
 	hit_combo_count = 0
 	_combo_timer = 0.0
 	_since_last_attack = 0.0
@@ -718,6 +886,7 @@ func _execute_pause_combo(aim: Vector2) -> void:
 
 # ===== Q 键双武器瞬切派生（Switch Cancel） =====
 func _execute_switch_entry(new_weapon_id: String, aim_dir: Vector2) -> void:
+	_pending_attack.clear()
 	var aim = aim_dir.normalized() if aim_dir.length() > 0.01 else Vector2.RIGHT
 	var loadout: LoadoutComponent = body.loadout if ("loadout" in body) else null
 	var bonus = loadout.get_attack_bonus_damage(true, JuiceManager.is_in_slowmo()) if loadout else 0
@@ -883,6 +1052,7 @@ func _find_magnet_target(aim: Vector2) -> Node2D:
 	return best
 
 func _execute_charge_attack(aim_dir: Vector2, tier: int, is_perfect: bool) -> void:
+	_pending_attack.clear()
 	var aim = aim_dir.normalized() if aim_dir.length() > 0.01 else Vector2.RIGHT
 	var active_w = get_active_weapon_id()
 	var w_data = get_active_weapon_data()
@@ -1018,7 +1188,7 @@ func _execute_charge_attack(aim_dir: Vector2, tier: int, is_perfect: bool) -> vo
 		var sh = (5.0 if tier == 1 else (8.0 if tier == 2 else (12.0 if (is_perfect or killed_any) else 9.5))) + w_sh
 		JuiceManager.hitstop(hs)
 		JuiceManager.shake(sh)
-		JuiceManager.play_hit_sfx(3 if tier >= 2 else 2, killed_any)
+		JuiceManager.play_hit_sfx_weapon(active_w, 3 if tier >= 2 else 2, killed_any, active_w == "spear")
 	else:
 		JuiceManager.shake(1.5 if tier == 1 else (3.0 if tier == 2 else (5.0 if is_perfect else 3.5)))
 
@@ -1043,14 +1213,10 @@ func _tick_dimension_cuts(delta: float) -> void:
 		if _pending_dimension_cuts[i]["timer"] <= 0.0:
 			var p: Vector2 = _pending_dimension_cuts[i]["pos"]
 			_pending_dimension_cuts.remove_at(i)
-			# 十字次元裂痕特效 + 二次爆发伤害！
-			var l1 = VfxNodeScript.new()
-			l1.setup_blink_line(p + Vector2(-46, -34), p + Vector2(46, 34), Color(0.32, 0.98, 1.0), 0.26)
-			world.add_child(l1)
-			var l2 = VfxNodeScript.new()
-			l2.setup_blink_line(p + Vector2(-46, 34), p + Vector2(46, -34), Color(1.0, 0.28, 0.68), 0.26)
-			world.add_child(l2)
-			JuiceManager.spawn_shockwave(world, p, 56.0, 4.5, Color(0.32, 0.98, 1.0), 0.22)
+			# 像素十字次元裂刃序列帧 + 像素飙血 + 二次爆发伤害！
+			PixelVfxScript.play(world, "katana_heavy", p, randf_range(-0.6, 0.6), false, 1.05, Color(0.82, 0.96, 1.0), 1.05, 0.82, 0.15, 8)
+			PixelVfxScript.play(world, "hit_flesh_blood", p, Vector2.RIGHT.angle(), false, 1.2, Color.WHITE, 1.0, 0.68, 0.0, 8)
+			JuiceManager.spawn_hit_cross(world, p, 0.78, 34.0, Color(0.42, 0.98, 1.0), 0.22)
 			JuiceManager.play_blink_slash_sfx()
 			JuiceManager.shake(5.5)
 			if is_instance_valid(tgt) and tgt.has_method("get_health") and not tgt.get_health().is_dead:

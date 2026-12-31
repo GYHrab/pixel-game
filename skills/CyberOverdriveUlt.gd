@@ -8,6 +8,9 @@ class_name CyberOverdriveUlt
 # 1.88s ~ 2.28s : 云层裂开巨型金青十字轨道准星，收束锁定全场中心！
 # 2.28s ~ 2.90s : 【弑神轨道主矛】一枪贯天坠落（38px 宽巨型实体神矛多边形直插大地）+ 引爆全场插地的 18 把战矛同时连锁炸裂（终结爆炸 16 伤，全屏 460px 总伤 24+ 大片清场 + 清零 I/K/冲刺全部 CD + 1.0s 超频子弹时间！）
 
+const SpectacleScript = preload("res://vfx/SkillSpectacleVfx.gd")
+const PixelVfxScript = preload("res://vfx/PixelVfxSprite.gd")
+
 var _body: CharacterBody2D = null
 var _world: Node = null
 var _armada: _SpearArmadaCanvas = null
@@ -42,6 +45,9 @@ func _begin_cast(ctx: Dictionary) -> void:
 
 	if _body.has_method("grant_invuln"):
 		_body.grant_invuln(3.15)
+	if _body.has_method("play_hero_anim"):
+		_body.play_hero_anim("spear_sky_cast", 2.30, true)
+	JuiceManager.spawn_afterimage(_world, _origin_pos, Vector2(16, 22), Color(0.24, 1.0, 0.84), 0.30)
 	if "movement" in _body and _body.movement:
 		_body.movement.set_locked(true)
 	_body.velocity = Vector2.ZERO
@@ -74,6 +80,7 @@ func _begin_cast(ctx: Dictionary) -> void:
 			_armada.locked_targets.append(enemy)
 
 	JuiceManager.spawn_shockwave(_world, _origin_pos + Vector2(0, -18), 96.0, 5.0, Color(0.24, 1.0, 0.84), 0.28)
+	SpectacleScript.spawn_ult_banner(_world, "曜石天罚 · 万枪齐射", "ORBITAL ARMADA // 18-LANCE BARRAGE", Color(0.24, 1.0, 0.84))
 	JuiceManager.play_charge_ready_sfx(3)
 	JuiceManager.shake(5.5)
 
@@ -153,8 +160,10 @@ func _launch_spear_strike(idx: int) -> void:
 func _on_single_spear_landed(land_pos: Vector2) -> void:
 	if _body == null or not is_instance_valid(_body):
 		return
+	# 落地像素音爆圈 + 像素飙血（替代代码多边形冲击波）
+	PixelVfxScript.play(_world, "spear_mach_ring", land_pos, 0.0, false, 1.15, Color.WHITE, 1.0, 0.78, 0.0, 8)
+	PixelVfxScript.play(_world, "hit_flesh_blood", land_pos, Vector2.UP.angle(), false, 1.1, Color.WHITE, 1.0, 0.65, 0.0, 8)
 	JuiceManager.spawn_burst(_world, land_pos, Vector2.UP, Color(0.28, 1.0, 0.84), 8, 0.22, 1.2)
-	JuiceManager.spawn_shockwave(_world, land_pos, 36.0, 3.5, Color(1.0, 0.95, 0.45), 0.16)
 	JuiceManager.shake(3.6)
 
 	for barrel in _body.get_tree().get_nodes_in_group("barrels"):
@@ -192,11 +201,16 @@ func _pick_skylance_center() -> Vector2:
 
 func _detonate_orbital_skylance() -> void:
 	var strike_p = _armada.skylance_target if is_instance_valid(_armada) else _origin_pos
+	if _body and _body.has_method("play_hero_anim"):
+		_body.play_hero_anim("spear_slash_3", 0.55, true)
 	if is_instance_valid(_armada):
 		_armada.trigger_skylance_explosion()
 
-	JuiceManager.spawn_shockwave(_world, strike_p, 260.0, 10.0, Color(0.24, 1.0, 0.85), 0.40)
-	JuiceManager.spawn_shockwave(_world, strike_p, 165.0, 6.5, Color(1.0, 0.96, 0.48), 0.30)
+	# 像素雷爆：多层 spear_mach_ring 音爆圈 + 像素九连枪阵
+	for k in range(4):
+		PixelVfxScript.play(_world, "spear_mach_ring", strike_p, float(k) * 0.58, false, 3.4 - 0.6 * k,
+			Color(1.0, 0.96, 0.48) if k % 2 == 0 else Color(0.35, 0.98, 1.0), 0.9, 0.82, 0.0, 9)
+	PixelVfxScript.play(_world, "spear_flurry", strike_p, -PI * 0.5, false, 1.5, Color(0.86, 1.0, 0.92), 0.95, 0.82, 0.0, 8)
 	JuiceManager.spawn_burst(_world, strike_p, Vector2.UP, Color(1.0, 0.96, 0.50), 32, 0.42, 1.65)
 	JuiceManager.play_door_break_sfx()
 	JuiceManager.play_charge_release_sfx(3, true)
@@ -226,7 +240,9 @@ func _detonate_orbital_skylance() -> void:
 			if dir.length() < 0.1:
 				dir = Vector2.UP
 			var killed = h.take_damage(skylance_detonate_damage + extra, dir * 420.0 + Vector2(0, -270.0), true)
-			JuiceManager.spawn_shockwave(_world, enemy.global_position, 68.0, 5.5, Color(0.26, 1.0, 0.86), 0.28)
+			JuiceManager.spawn_flesh_hit(_world, enemy.global_position, dir, 3, true)
+			JuiceManager.spawn_hit_cross(_world, enemy.global_position, dir.angle(), 38.0, Color(0.36, 1.0, 0.86), 0.24)
+			PixelVfxScript.play(_world, "spear_mach_ring", enemy.global_position, dir.angle(), false, 1.5, Color(0.86, 1.0, 0.92), 1.0, 0.75, 0.0, 8)
 			JuiceManager.spawn_burst(_world, enemy.global_position, Vector2.UP, Color(1.0, 0.95, 0.45), 20, 0.34, 1.45)
 			if killed:
 				if loadout:
@@ -254,6 +270,7 @@ func _cleanup_and_finish() -> void:
 
 # ===== 专属多边形渲染器：18 把悬浮/飞行/插地颤动能量战矛 + 全息战术雷达 + 巨型弑神轨道主矛 =====
 class _SpearArmadaCanvas extends Node2D:
+	const PixelVfxScript = preload("res://vfx/PixelVfxSprite.gd")
 	var center: Vector2 = Vector2.ZERO
 	var locked_targets: Array = []
 	var spears: Array = []  # [{start, pos, target, angle, state: 0=hover, 1=fly, 2=impaled, 3=exploded, t, cb}]
@@ -262,9 +279,12 @@ class _SpearArmadaCanvas extends Node2D:
 	var skylance_target: Vector2 = Vector2.ZERO
 	var skylance_life: float = 0.0
 	var arena_alpha: float = 0.0
+	var _spear_tex: Texture2D = null
 
 	func _ready() -> void:
 		z_index = 12
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_spear_tex = PixelVfxScript.get_texture("energy_spear")
 
 	func add_spear(hover_pos: Vector2) -> void:
 		spears.append({
@@ -317,28 +337,14 @@ class _SpearArmadaCanvas extends Node2D:
 		queue_redraw()
 
 	func _draw_spear_poly(tip_pos: Vector2, ang: float, scale_s: float, col: Color, core_col: Color) -> void:
+		# 像素能量战矛（vfx_energy_spear.png 64x16，枪尖在 +x 端）：旋转贴图替代多边形
+		if _spear_tex == null:
+			return
 		var dir = Vector2(cos(ang), sin(ang))
-		var perp = Vector2(-dir.y, dir.x)
-		var shaft_back = tip_pos - dir * (44.0 * scale_s)
-		var head_base = tip_pos - dir * (16.0 * scale_s)
-		var head_mid = tip_pos - dir * (10.0 * scale_s)
-		# 枪杆与尾羽能量流
-		draw_line(shaft_back, head_base, col, 2.4 * scale_s)
-		# 锐利菱形枪头多边形
-		var head_p = PackedVector2Array([
-			tip_pos,
-			head_mid + perp * (5.2 * scale_s),
-			head_base,
-			head_mid - perp * (5.2 * scale_s),
-		])
-		draw_colored_polygon(head_p, col)
-		var core_p = PackedVector2Array([
-			tip_pos - dir * (2.0 * scale_s),
-			head_mid + perp * (2.2 * scale_s),
-			head_base + dir * (3.0 * scale_s),
-			head_mid - perp * (2.2 * scale_s),
-		])
-		draw_colored_polygon(core_p, core_col)
+		var center = tip_pos - dir * (32.0 * scale_s)
+		draw_set_transform(center, ang, Vector2(scale_s, scale_s))
+		draw_texture_rect(_spear_tex, Rect2(-32.0, -8.0, 64.0, 16.0), false, Color(1.0, 1.0, 1.0, clampf(col.a, 0.0, 1.0)))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	func _draw() -> void:
 		# 1. 曜石翠青全息战术天幕与地面扫描网格（绝非黑边电影框！）
@@ -366,9 +372,7 @@ class _SpearArmadaCanvas extends Node2D:
 				var vib = sin(s["t"] * 55.0) * exp(-s["t"] * 3.0) * 0.08
 				_draw_spear_poly(s["pos"], s["angle"] + vib, 1.0, Color(0.26, 1.0, 0.84, 0.92), Color(1.0, 0.96, 0.55, 0.95))
 			elif st == 3:
-				var fade = clamp(1.0 - s["t"] * 2.2, 0.0, 1.0)
-				if fade > 0.01:
-					draw_circle(s["pos"], (1.0 - fade) * 46.0 + 8.0, Color(0.28, 1.0, 0.86, fade * 0.45))
+				pass  # 连锁爆裂由 PixelVfxSprite(spear_mach_ring / star_glint) 像素序列帧表现
 
 		# 3. 轨道主矛收束十字巨型准星
 		if crosshair_active and skylance_life <= 0.0:
@@ -380,8 +384,5 @@ class _SpearArmadaCanvas extends Node2D:
 		# 4. 贯天彻地的【巨型弑神轨道主矛】实体多边形 + 冲天激光光柱！
 		if skylance_life > 0.0:
 			var t_s = clamp(skylance_life / 0.62, 0.0, 1.0)
-			var bw = 26.0 * t_s
-			var top_y = skylance_target.y - 420.0
-			draw_rect(Rect2(skylance_target.x - bw, top_y, bw * 2.0, 425.0), Color(0.22, 1.0, 0.86, 0.72 * t_s))
-			draw_rect(Rect2(skylance_target.x - bw * 0.42, top_y, bw * 0.84, 425.0), Color(1.0, 1.0, 0.92, 0.95 * t_s))
+			# 像素战矛贴图放大 3.4 倍作为贯天弑神主矛
 			_draw_spear_poly(skylance_target + Vector2(0, 8), PI * 0.5, 3.2 * sqrt(t_s), Color(1.0, 0.95, 0.45, t_s), Color(1.0, 1.0, 1.0, t_s))
